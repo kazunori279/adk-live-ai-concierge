@@ -639,8 +639,8 @@ def journal_cases() -> None:
         def run(*args, **kwargs):
             return subprocess.CompletedProcess(args, 0, "{}", "")
 
-    argv = ["drive", "files", "list", "--query", f"name contains '{asked}'"]
-    command = "gws " + " ".join(argv)
+    argv = ["drive", "search_files", "--query", f"title contains '{asked}'"]
+    command = "gwscli " + " ".join(argv)
 
     # The success branch, which is INFO: the command worked, and the whole
     # command line — `--query` payload included — used to be the message.
@@ -656,7 +656,7 @@ def journal_cases() -> None:
     check("nor does the command line of a run that worked",
           asked not in ran, ran)
     check("only which subcommand it was, and how it came back",
-          "drive files list" in ran and "exit 0" in ran, ran)
+          "drive search_files" in ran and "exit 0" in ran, ran)
 
     # And the refusal, which is a WARNING but is ordinary rate-limiting rather
     # than something having gone wrong — so it fires on a normal day.
@@ -670,7 +670,7 @@ def journal_cases() -> None:
     check("nor the command line of one refused for being over the budget",
           asked not in refused, refused)
     check("only why it was refused, and which subcommand it was",
-          "(count)" in refused and "drive files list" in refused, refused)
+          "(count)" in refused and "drive search_files" in refused, refused)
 
 
 def startup_cases() -> None:
@@ -1456,9 +1456,12 @@ def main() -> None:
         asked: list[str] = []
 
         def drive_answers(argv, cwd, timeout=None) -> dict:
-            params = json.loads(argv[argv.index("--params") + 1])
-            asked.append(params["fileId"])
-            return {"id": params["fileId"], "name": "memo",
+            if "--fileId" in argv:
+                file_id = argv[argv.index("--fileId") + 1]
+            else:
+                file_id = json.loads(argv[argv.index("--params") + 1])["fileId"]
+            asked.append(file_id)
+            return {"id": file_id, "title": "memo",
                     "mimeType": "text/plain", "modifiedTime": stamp}
 
         _gws_cli.json_output = drive_answers
@@ -1662,7 +1665,7 @@ def main() -> None:
             # value.
             _gws_run._run_sync = lambda argv, command: ({"exit_code": 0},
                                                         pending)
-            await _gws_run.gws("gws drive files export -o wired.md")
+            await _gws_run.gws("gwscli drive download_file_content -o wired.md")
             handed = len(gws_cache._SUMMARIES)
             while gws_cache._SUMMARIES:
                 await asyncio.sleep(0.05)

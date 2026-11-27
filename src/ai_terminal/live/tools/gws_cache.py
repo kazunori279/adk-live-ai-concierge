@@ -323,13 +323,15 @@ def _cache_name(value: str) -> str:
 
 
 def rewrite_output(argv: list[str]) -> list[str]:
-    """Point any `-o` / `--output` in a gws command at the cache."""
+    """Point any `-o` / `--destinationPath` / `--output` in a gwscli command at the cache."""
     out = list(argv)
     for i, token in enumerate(out):
-        if token in ("-o", "--output") and i + 1 < len(out):
+        if token in ("-o", "--output", "--destinationPath") and i + 1 < len(out):
             out[i + 1] = _cache_name(out[i + 1])
         elif token.startswith("--output="):
             out[i] = "--output=" + _cache_name(token.split("=", 1)[1])
+        elif token.startswith("--destinationPath="):
+            out[i] = "--destinationPath=" + _cache_name(token.split("=", 1)[1])
     return out
 
 
@@ -351,9 +353,15 @@ _ATTACHMENT = ("gmail", "users", "messages", "attachments", "get")
 # The rest are unnamed on purpose: :func:`_word_indices` fails closed, so an
 # unnamed flag's value is elided rather than kept, and `_cli_words` only ever
 # compares against :data:`_ATTACHMENT`, which none of them appears on.
-VALUED = {"--format", "--params", "--json", "-o", "--output", "--upload",
-          "--page-limit", "--page-delay", "--sanitize",
-          "--query", "--q", "--max"}
+VALUED = {
+    "--format", "--params", "--json", "-o", "--output", "--destinationPath",
+    "--upload", "--page-limit", "--page-delay", "--sanitize",
+    "--query", "--q", "--max", "--fileId", "--documentId", "--spreadsheetId",
+    "--presentationId", "--revisionId", "--exportMimeType", "--threadId",
+    "--messageId", "--calendarId", "--startTime", "--endTime", "--pageSize",
+    "--pageToken", "--orderBy", "--fullText", "--maxResults",
+    "--snippetVerbosity", "--messageFormat", "--oauth_token",
+}
 
 
 def _cli_words(argv: list[str]) -> tuple[str, ...]:
@@ -386,11 +394,11 @@ def _cli_words(argv: list[str]) -> tuple[str, ...]:
 
 
 def _output_name(argv: list[str]) -> str:
-    """The filename an already-rewritten `-o` names, or "" for none."""
+    """The filename an already-rewritten `-o` / `--destinationPath` names, or "" for none."""
     for i, token in enumerate(argv):
-        if token in ("-o", "--output") and i + 1 < len(argv):
+        if token in ("-o", "--output", "--destinationPath") and i + 1 < len(argv):
             return argv[i + 1]
-        if token.startswith("--output="):
+        if token.startswith(("--output=", "--destinationPath=")):
             return token.split("=", 1)[1]
     return ""
 
@@ -960,16 +968,23 @@ def params(argv: list[str]) -> dict:
 
 
 def _identity(command: str) -> str:
-    """The Drive id a gws command names, or "" when it names none.
+    """The Drive id a gwscli command names, or "" when it names none.
 
-    Read out of the `--params` the sub-agent passed, which is where every gws
-    subcommand takes it. A Gmail message or a calendar event has an id too, but
-    neither is a document anybody exports, so neither is looked for here.
+    Checks direct `--fileId` / `--documentId` / `--spreadsheetId` /
+    `--presentationId` flags (gwscli) as well as legacy `--params` JSON blobs.
     """
     try:
         argv = shlex.split(command)
     except ValueError:
         return ""
+    for i, token in enumerate(argv):
+        for key in ID_KEYS:
+            if token == f"--{key}" and i + 1 < len(argv) and argv[i + 1]:
+                return argv[i + 1]
+            if token.startswith(f"--{key}="):
+                val = token.split("=", 1)[1]
+                if val:
+                    return val
     fields = params(argv)
     for key in ID_KEYS:
         value = fields.get(key)
@@ -1042,11 +1057,9 @@ def _drive_meta(file_id: str) -> dict:
             _timing.step("drive.meta"):
         meta = _gws_cli.json_output(
             [
-                "drive", "files", "get", "--params",
-                json.dumps({
-                    "fileId": file_id,
-                    "fields": "id,name,mimeType,modifiedTime",
-                }),
+                "drive", "get_file_metadata",
+                "--fileId", file_id,
+                "--excludeContentSnippets",
             ],
             cwd=scratch,
         ) or {}
@@ -1109,8 +1122,11 @@ ELIDED = "<elided>"
 # the header is written into; eliding its own name out of its own header is
 # theatre. `--upload` is not here: it is a path somebody typed.
 _SHOWN_FLAGS = frozenset((
-    "--format", "-o", "--output", "--page-limit", "--page-delay",
-    "--sanitize", "--max",
+    "--format", "-o", "--output", "--destinationPath", "--page-limit",
+    "--page-delay", "--sanitize", "--max", "--fileId", "--documentId",
+    "--spreadsheetId", "--presentationId", "--revisionId", "--exportMimeType",
+    "--pageSize", "--maxResults", "--pageToken", "--messageFormat",
+    "--snippetVerbosity",
 ))
 
 # The `--params` and `--json` keys whose value is an identifier, a projection
@@ -1217,8 +1233,11 @@ def redacted(command: str) -> str:
     try:
         argv = shlex.split(command)
     except ValueError:
-        return f"gws {shlex.quote(ELIDED)}"
-    if argv and argv[0] == "gws":
+        prefix = "gws" if command.lstrip().startswith("gws ") else "gwscli"
+        return f"{prefix} {shlex.quote(ELIDED)}"
+    prefix = "gwscli"
+    if argv and argv[0] in ("gws", "gwscli"):
+        prefix = argv[0]
         argv = argv[1:]
     words = _word_indices(argv)
     out: list[str] = []
@@ -1235,7 +1254,7 @@ def redacted(command: str) -> str:
             out.append(f"{name}={_shown(name, value)}" if sep else name)
         else:
             out.append(token if index in words else ELIDED)
-    return f"gws {shlex.join(out)}"
+    return f"{prefix} {shlex.join(out)}"
 
 
 def migrate() -> int:
@@ -1350,9 +1369,10 @@ def _meta_fields(command: str, when: datetime) -> dict[str, str]:
     if file_id:
         fields["file_id"] = file_id
         meta = _drive_meta(file_id)
-        for key, field in (("name", "title"), ("mimeType", "mime_type"),
+        for key, field in (("title", "title"), ("name", "title"),
+                           ("mimeType", "mime_type"),
                            ("modifiedTime", "modified")):
-            if isinstance(meta.get(key), str):
+            if isinstance(meta.get(key), str) and field not in fields:
                 fields[field] = meta[key]
     return fields
 
@@ -2293,7 +2313,7 @@ async def read_cache(name: str) -> dict:
                              "copy was made of it: another document is "
                              f"already at `{side.name}`, the one name the "
                              "copy is looked for under. Fetch the PDF again "
-                             "with `gws drive files get` under a different "
+                             "with `gwscli drive download_file_content` under a different "
                              "`-o` name, and read the `.md` written beside "
                              "that one.",
                 }
@@ -2301,8 +2321,8 @@ async def read_cache(name: str) -> dict:
                 "name": name,
                 "why": "pdf-no-copy",
                 "error": "That is the PDF itself, not its text — there is no "
-                         "readable copy beside it. Fetch it again with `gws "
-                         "drive files get`, which writes the text copy as "
+                         "readable copy beside it. Fetch it again with `gwscli "
+                         "drive download_file_content`, which writes the text copy as "
                          f"`{PDF_TEXT.format(name=path.name)}`.",
             }
 

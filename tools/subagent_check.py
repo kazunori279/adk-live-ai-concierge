@@ -240,14 +240,14 @@ def main() -> None:
         here = Path(tmp)
         installed = here / "bin"
         installed.mkdir()
-        real = installed / "gws"
+        real = installed / "gwscli"
         real.write_text("#!/bin/sh\nexit 0\n")
         real.chmod(real.stat().st_mode | stat.S_IXUSR)
-        unreadable = here / "gws-not-executable"
+        unreadable = here / "gwscli-not-executable"
         unreadable.write_text("#!/bin/sh\nexit 0\n")
 
         with env(GWS_BIN=None, PATH=str(installed)):
-            check("a gws on PATH is one to drive", _gws_cli.available(), True)
+            check("a gwscli on PATH is one to drive", _gws_cli.available(), True)
             check("and is the one binary() names",
                   _gws_cli.binary(), str(real))
         with env(GWS_BIN=None, PATH=str(here)):
@@ -256,7 +256,7 @@ def main() -> None:
             # The fallback that makes the check necessary: with nothing found,
             # `binary()` still hands `subprocess.run` a name to fail on.
             check("though binary() still returns a name", _gws_cli.binary(),
-                  "gws")
+                  "gwscli")
         with env(GWS_BIN=str(real), PATH=str(here)):
             check("GWS_BIN is read, so the two agree on which file",
                   (_gws_cli.available(), _gws_cli.binary()), (True, str(real)))
@@ -274,12 +274,12 @@ def main() -> None:
         # a machine where it was, for the life of the process. So the pair is
         # checked together: one asking whether it can run and the other saying
         # what would be run have to mean the same thing by `GWS_BIN`.
-        with env(GWS_BIN="gws", PATH=str(installed)):
+        with env(GWS_BIN="gwscli", PATH=str(installed)):
             check("a bare GWS_BIN is resolved the way subprocess will resolve "
                   "it", (_gws_cli.available(), _gws_cli.binary()),
-                  (True, "gws"))
-        with env(GWS_BIN="gws", PATH=str(here)):
-            check("and is still nothing to drive when PATH has no gws either",
+                  (True, "gwscli"))
+        with env(GWS_BIN="gwscli", PATH=str(here)):
+            check("and is still nothing to drive when PATH has no gwscli either",
                   _gws_cli.available(), False)
         # The execute bit on a directory means searchable, so `os.access` says
         # yes to one and there is still nothing to run. The clean card this

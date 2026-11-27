@@ -90,10 +90,10 @@ _MAIL = "gmail"
 _LISTS = ("files", "messages", "threads", "documents", "items")
 
 # Where an id hides, on the command line and inside `--params`. Both spellings,
-# because the `+read` shortcuts take `--id` on the command line and the generic
-# subcommands take it in the blob — the same request written two ways.
-_ID_FLAGS = ("id", "message-id")
-_ID_KEYS = (*gws_cache.ID_KEYS, "id", "messageId")
+# because `gwscli` passes `--fileId`, `--messageId`, `--threadId`, etc. directly
+# on argv and legacy commands passed them inside `--params`.
+_ID_FLAGS = ("id", "message-id", "messageId", "threadId", *gws_cache.ID_KEYS)
+_ID_KEYS = (*gws_cache.ID_KEYS, "id", "messageId", "threadId")
 
 # What a Drive object calls itself, in the order worth trying.
 _FILE_IDS = ("id", "fileId", "documentId", "spreadsheetId", "presentationId")
@@ -290,27 +290,40 @@ def _headers(obj: dict) -> dict:
 
 
 def _mail(obj: dict) -> dict | None:
-    """One Gmail message as a source, or None if it is not one to name.
+    """One Gmail message or thread as a source, or None if it is not one to name.
 
     A sender is required and a subject is not, which is the way round it looks
     least like. The sender is the half of a thread that is safe to put on a
     wall and readable across a room; the subject is the most disclosive string
     this whole system handles, and on its own it identifies the thread to
     nobody but the person who owns it — so a message that came back with a
-    subject and no sender is not named. That case is `users messages list`,
-    whose whole response is ids: a command that found messages without reading
-    any of them, which is exactly what should contribute no source.
+    subject and no sender is not named.
+
+    For `gwscli gmail search_threads` and `get_thread`, a thread object wraps
+    its messages in a `messages` list rather than carrying `sender` at the top
+    level; read the first message with a sender when top-level fields are absent.
     """
     flat = {key.lower(): value for key, value in obj.items()}
     head = _headers(obj)
     who = _first(flat, _MAIL_FROM) or head.get("from", "")
+    subj = _text(flat.get("subject")) or head.get("subject", "")
+    if not who and isinstance(obj.get("messages"), list):
+        for msg in obj["messages"]:
+            if not isinstance(msg, dict):
+                continue
+            mflat = {key.lower(): value for key, value in msg.items()}
+            mhead = _headers(msg)
+            who = _first(mflat, _MAIL_FROM) or mhead.get("from", "")
+            if who:
+                subj = subj or _text(mflat.get("subject")) or mhead.get("subject", "")
+                break
     if not who:
         return None
     return {
         "id": _first(obj, _MAIL_IDS) or who,
         "kind": "mail",
         "name": who,
-        "detail": _text(flat.get("subject")) or head.get("subject", ""),
+        "detail": subj,
     }
 
 

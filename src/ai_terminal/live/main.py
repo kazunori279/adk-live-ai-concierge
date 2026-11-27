@@ -1550,6 +1550,42 @@ _gws_auth_profile_dir: Path | None = None
 _gws_login_lock = asyncio.Lock()
 
 
+def _parse_gws_status_text(stdout: str, stderr: str, returncode: int) -> dict:
+    """Parse plain-text output from `gwscli auth status`."""
+    combined = f"{stdout}\n{stderr}"
+    lower = combined.lower()
+    if any(p in lower for p in ("no logged in user", "not logged in", "not authenticated")):
+        return {
+            "available": True,
+            "connected": False,
+            "expired": False,
+            "account": None,
+            "scopes": [],
+        }
+    if _gws_cli.is_auth_expired(stdout, stderr):
+        return {
+            "available": True,
+            "connected": False,
+            "expired": True,
+            "account": None,
+            "scopes": [],
+        }
+    import re  # pylint: disable=import-outside-toplevel
+    email_match = re.search(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", stdout)
+    account = email_match.group(0) if email_match else None
+    scopes = re.findall(r"https://www\.googleapis\.com/auth/[\w.-]+", stdout)
+    connected = returncode == 0 and bool(
+        account or scopes or any(k in lower for k in ("logged in", "authenticated", "active", "valid"))
+    )
+    return {
+        "available": True,
+        "connected": connected,
+        "expired": False,
+        "account": account if connected else None,
+        "scopes": scopes if connected else [],
+    }
+
+
 def _gws_status() -> dict:
     if not _gws_cli.available():
         return {
@@ -1559,6 +1595,7 @@ def _gws_status() -> dict:
             "account": None,
             "scopes": [],
         }
+    data: dict | None = None
     try:
         data = _gws_cli.run_json(["auth", "status"], timeout=10.0)
     except _gws_cli.GwsAuthExpiredError:
@@ -1569,6 +1606,32 @@ def _gws_status() -> dict:
             "account": None,
             "scopes": [],
         }
+    except _gws_cli.GwsError:
+        # `gwscli auth status` prints plain text rather than JSON.
+        try:
+            proc = subprocess.run(
+                [_gws_cli.binary(), "auth", "status"],
+                capture_output=True,
+                text=True,
+                timeout=10.0,
+                check=False,
+            )
+            status = _parse_gws_status_text(proc.stdout, proc.stderr, proc.returncode)
+        except Exception:
+            return {
+                "available": True,
+                "connected": False,
+                "expired": False,
+                "account": None,
+                "scopes": [],
+            }
+        global _gws_auth_browser_proc
+        global _gws_auth_profile_dir
+        if status["connected"] and _gws_auth_browser_proc is not None:
+            gws.cleanup_ephemeral_auth(_gws_auth_browser_proc, _gws_auth_profile_dir)
+            _gws_auth_browser_proc = None
+            _gws_auth_profile_dir = None
+        return status
     except Exception:
         return {
             "available": True,
@@ -1615,8 +1678,6 @@ def _gws_status() -> dict:
             or data.get("encrypted_credentials_exists")
         ))
     )
-    global _gws_auth_browser_proc
-    global _gws_auth_profile_dir
     if connected and _gws_auth_browser_proc is not None:
         gws.cleanup_ephemeral_auth(_gws_auth_browser_proc, _gws_auth_profile_dir)
         _gws_auth_browser_proc = None
@@ -1663,25 +1724,28 @@ def _start_gws_login() -> str:
     proc = subprocess.Popen(
         [_gws_cli.binary(), "auth", "login"],
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
         text=True,
     )
     _gws_login_proc = proc
     deadline = time.monotonic() + 10.0
+    collected: list[str] = []
     while time.monotonic() < deadline and proc.poll() is None:
-        line = proc.stderr.readline() if proc.stderr else ""
-        if not line and proc.stdout:
-            line = proc.stdout.readline()
+        line = proc.stdout.readline() if proc.stdout else ""
+        if not line and proc.stderr:
+            line = proc.stderr.readline()
         if not line:
             time.sleep(0.05)
             continue
         line = line.strip()
+        collected.append(line)
         if "https://" in line:
             for part in line.split():
                 if part.startswith("https://"):
                     return part
     if proc.poll() is not None and proc.returncode != 0:
-        err_out = (proc.stderr.read() if proc.stderr else "").strip()[:200]
+        rest = (proc.stdout.read() if proc.stdout else "").strip()
+        err_out = (" ".join(collected) + (" " + rest if rest else "")).strip()[:200]
         raise HTTPException(
             status_code=500,
             detail=f"gws login failed: {err_out or 'exit ' + str(proc.returncode)}",

@@ -95,9 +95,10 @@ never name one. Say what the answer means, in your own words.
   lights are on or off, room temperature, front door locks, or sensor history,
   call home to query read-only state. Pass a concise scoped directive.
 - gws: the person's own Google Workspace — calendar, Gmail, Drive, Docs,
-  Keep. Anything phrased as "my" or "our" belongs here rather than in a web
-  search. Pass a concise scoped directive specifying the target service and
-  entity; it drives the CLI itself. It also takes a `context` — see below.
+  Sheets, Slides, Tasks, Chat, and contacts. Anything phrased as "my" or "our"
+  belongs here rather than in a web search. Pass a concise scoped directive
+  specifying the target service and entity; it drives `gwscli` itself. It also
+  takes a `context` — see below.
 - browse: opens a real browser and reads a page. For what only a site knows —
   a timetable you have to search, a shop's own hours, a result behind a form.
   When someone explicitly asks to open, browse, or read a web page or site

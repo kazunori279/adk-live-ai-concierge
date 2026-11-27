@@ -714,7 +714,7 @@ def gws_run_cases() -> None:
         run=lambda *a, **k: types.SimpleNamespace(
             returncode=0, stdout="ok", stderr=""),
         TimeoutExpired=subprocess.TimeoutExpired)
-    asked = f'gws gmail messages list --query "{SENTINEL}"'
+    asked = f'gwscli gmail search_threads --query "{SENTINEL}"'
     try:
         with Sink(CACHE) as sink:
             async def one():
@@ -728,7 +728,7 @@ def gws_run_cases() -> None:
                 with _gws_run.budget(60):
                     for number in range(_gws_run.STOP_AT + 2):
                         await _gws_run.gws(
-                            'gws gmail messages list --query '
+                            'gwscli gmail search_threads --query '
                             f'"{SENTINEL}-{number}"')
             asyncio.run(past_the_cap())
         clear("and neither does refusing one", sink)
@@ -913,6 +913,7 @@ def gws_status_cases() -> None:
             pass
 
     try:
+        _gws_cli.available = lambda: True
         subprocess.Popen = FakeProc
         with Sink() as sink:
             from starlette.requests import Request
@@ -927,6 +928,7 @@ def gws_status_cases() -> None:
         clear("consent URL does not reach the log", sink)
     finally:
         subprocess.Popen = real_popen
+        _gws_cli.available = real_avail
 
 
 # ---------------------------------------------------------------------------

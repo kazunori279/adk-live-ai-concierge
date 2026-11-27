@@ -219,10 +219,10 @@ class Feed:
         self.items = items
 
     def __call__(self, argv, cwd=None, timeout=_gws_cli.TIMEOUT):
-        if argv[1] == "calendarList":
-            return {"items": [{"id": "them@example.com", "summary": "Alex",
-                               "primary": True}]}
-        return {"items": self.items}
+        if argv[1] in ("calendarList", "list_calendars"):
+            return {"calendars": [{"id": "them@example.com", "summary": "Alex",
+                                   "primary": True}]}
+        return {"events": self.items}
 
 
 def raw(start: str, end: str, day: str = DAY, **fields) -> dict:
@@ -424,14 +424,13 @@ class Roster:
         self.fields = ""
 
     def __call__(self, argv, cwd=None, timeout=_gws_cli.TIMEOUT):
-        if argv[1] == "calendarList":
-            got = json.loads(argv[argv.index("--params") + 1])
-            self.fields = got["fields"]
-            return {"items": self.items}
-        params = json.loads(argv[argv.index("--params") + 1])
-        self.asked.append(params["calendarId"])
-        return {"items": [{
-            "summary": f"on {params['calendarId']}",
+        if argv[1] in ("calendarList", "list_calendars"):
+            return {"calendars": self.items}
+        cal_id = (argv[argv.index("--calendarId") + 1]
+                  if "--calendarId" in argv else "primary")
+        self.asked.append(cal_id)
+        return {"events": [{
+            "summary": f"on {cal_id}",
             "start": {"dateTime": f"{DAY}T10:00:00+09:00"},
             "end": {"dateTime": f"{DAY}T11:00:00+09:00"},
         }]}
@@ -562,16 +561,16 @@ class Fake:
         self.pages = 0
 
     def __call__(self, argv, cwd=None, timeout=_gws_cli.TIMEOUT):
-        if argv[1] == "calendarList":
-            return {"items": [
+        if argv[1] in ("calendarList", "list_calendars"):
+            return {"calendars": [
                 {"id": f"c{i}", "summary": f"cal {i}", "accessRole": "owner",
                  "primary": i == 0} for i in range(CALENDARS)]}
         self.timeouts.append(timeout)
         self.pages += 1
         if self.delay:
             time.sleep(self.delay)
-        params = json.loads(argv[argv.index("--params") + 1])
-        cal = params["calendarId"]
+        cal = (argv[argv.index("--calendarId") + 1]
+               if "--calendarId" in argv else "primary")
         page = self.pages
         items = [] if self.empty else [{
             "summary": f"{cal} p{page} e{i}",
@@ -580,7 +579,7 @@ class Fake:
         } for i in range(PAGE_SIZE)]
         # Always another page. A calendar this fake cannot exhaust is the only
         # way to find out what stops one.
-        return {"items": items, "nextPageToken": f"t{page}"}
+        return {"events": items, "nextPageToken": f"t{page}"}
 
 
 def budget() -> None:

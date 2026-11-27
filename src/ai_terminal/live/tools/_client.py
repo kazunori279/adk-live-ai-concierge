@@ -200,7 +200,7 @@ def check_tool_env() -> list[str]:
         gws_bin = os.getenv("GWS_BIN")
         refusing.append(
             f"gws (GWS_BIN={gws_bin} is not an executable)" if gws_bin
-            else "gws (no gws on PATH; install it or set GWS_BIN)")
+            else "gws (no gwscli on PATH; install it or set GWS_BIN)")
     return refusing
 
 

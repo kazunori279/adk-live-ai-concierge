@@ -20,12 +20,12 @@ TIMEOUT = 45
 
 
 def binary() -> str:
-    """Absolute path to the gws binary, so no PATH lookup happens per call."""
-    return os.getenv("GWS_BIN") or shutil.which("gws") or "gws"
+    """Absolute path to the gwscli binary, so no PATH lookup happens per call."""
+    return os.getenv("GWS_BIN") or shutil.which("gwscli") or "gwscli"
 
 
 def available() -> bool:
-    """Is there a `gws` on this machine to run at all?
+    """Is there a `gwscli` on this machine to run at all?
 
     :func:`binary` falls back to the bare name when nothing is found, so a
     terminal without the CLI learns about it from a FileNotFoundError several
@@ -34,27 +34,27 @@ def available() -> bool:
 
     Asked per question rather than cached at startup: the lookup is
     microseconds against a question that costs seconds, and paying it every
-    time is what makes a `gws` installed while the server is up work on the
+    time is what makes a `gwscli` installed while the server is up work on the
     next question instead of after a restart.
 
     `shutil.which` and not `os.access`, because `GWS_BIN` may be a bare name.
     :func:`binary` hands one straight to `subprocess`, which resolves it
     through PATH, while `os.access` resolves it against the working directory —
-    so the two disagreed about a `gws` that runs perfectly well and every
+    so the two disagreed about a `gwscli` that runs perfectly well and every
     question answered that the CLI was not installed. `which` tests a value
     with a separator in it as a path and skips PATH, which is the behaviour an
     absolute `GWS_BIN` had before, and it rejects a directory, which
     `os.access` accepts because the execute bit on one means searchable.
     """
-    return shutil.which(os.getenv("GWS_BIN") or "gws") is not None
+    return shutil.which(os.getenv("GWS_BIN") or "gwscli") is not None
 
 
 class GwsError(RuntimeError):
-    """A gws command that did not come back with a JSON object."""
+    """A gwscli command that did not come back with a JSON object."""
 
 
 class GwsAuthExpiredError(GwsError):
-    """A gws command failed because Google Workspace OAuth access expired or was revoked."""
+    """A gwscli command failed because Google Workspace OAuth access expired or was revoked."""
 
 
 AUTH_EXPIRED_PATTERNS = (
@@ -62,6 +62,8 @@ AUTH_EXPIRED_PATTERNS = (
     "token has been expired or revoked",
     "unauthorized",
     "re-authenticate",
+    "failed to obtain token",
+    "run gwscli auth login",
 )
 
 

@@ -124,7 +124,7 @@ file from there, and `.gitignore:7` keeps it out of commits, which is why the
 | `LIVE_VOICE` | which voice a terminal nobody has asked answers in — see [Voice](#voice) |
 | `GROUNDING_MODEL` | grounding, recap, and follow-up model, defaults to `gemini-3.5-flash-lite` |
 | `GWS_MODEL`, `GWS_LOCATION` | Workspace sub-agent, defaults to `gemini-4-hydrogen` on `global` |
-| `GWS_BIN` | path to the `gws` binary; found on `PATH` when unset |
+| `GWS_BIN` | path to the `gwscli` binary; found on `PATH` when unset |
 | `GWS_CACHE_DIR` | where exported documents are kept, defaults to `gws_cache` |
 | `GWS_CACHE_MAX_FILES`, `GWS_CACHE_MAX_BYTES` | what the cache is allowed to hold before the oldest go, defaults to 200 files and 64 MB |
 | `SESSIONS_DB`, `SESSION_IDLE_GAP_S`, `SESSION_RETAIN_S`, `PROFILES`, `RECAP_BUDGET_S`, `RECAP_INPUT_CHARS` | conversation history — see [Conversation history](#conversation-history) |
@@ -600,15 +600,17 @@ env var, because the schedule is the feature.
 ### Google Workspace
 
 `gws` is the one tool that is not a grounding call. It is a sub-agent —
-`gemini-4-hydrogen` on its own ADK `Runner` — that drives the
-[`gws` CLI](https://github.com/googleworkspace/cli) against the person's own
-calendar, mail, Drive, Docs and Keep. The Live agent asks it for something in
-a sentence and gets one Markdown answer back; the loop of reading docs,
-building a request and turning JSON into prose happens out of earshot.
+`gemini-4-hydrogen` on its own ADK `Runner` — that drives the official
+Google Workspace CLI (`gwscli`, installed via
+`curl -fsSL https://dl.google.com/workspace-cli/install.sh | bash`) against
+the person's own calendar, mail, Drive, Docs, Sheets, Slides, Tasks, Chat, and
+contacts. The Live agent asks it for something in a sentence and gets one
+Markdown answer back; the loop of reading docs, running commands, and turning
+JSON into prose happens out of earshot.
 
-**Not on the shipped Pi.** Everything in this section runs where `gws` is
+**Not on the shipped Pi.** Everything in this section runs where `gwscli` is
 installed, which is the Mac. The terminal in the kitchen has no Gmail,
-Calendar, Drive, Docs or Keep and is not getting them — see *The server's own
+Calendar, Drive, Docs, or Tasks and is not getting them — see *The server's own
 unit*, which has the decision and the boot-log line it produces. A Workspace
 question there is answered *"Workspace is not set up on this terminal"* on the
 spot.
@@ -630,28 +632,14 @@ current — and the sub-agent starts with the document already in hand. That is
 the whole of a warm question now: one turn, no tool calls. See [the turn that
 names the file](#where-the-seconds-go).
 
-What it knows about `gws` comes from **ADK Skills**. `live/skills/` holds 16
-`SKILL.md` files, produced by `gws generate-skills` and vendored so the Pi
-needs no `~/.claude` to read them. Only their one-line descriptions sit in the
-prompt — 2 KB for all 16 — and the body of one is fetched with `load_skill`
-when the sub-agent decides it needs it. That is what makes the helper commands
-worth bundling: the model reaches for `gws calendar +agenda --tomorrow` over a
-hand-built `events.list`, which is both shorter and covers every calendar
-rather than just the primary one. Not on this question, though — the `agenda`
-tool below answers it in one call and reads the primary calendar only, on
-purpose, and the instruction tells the sub-agent to stop there.
+What it knows about `gwscli` comes from the instruction (which covers Calendar,
+Gmail, and Drive directly), dynamic `--help` / `--schema` discovery, and the
+vendored **ADK Skill** in `live/skills/gwscli/SKILL.md`. Refresh the vendored
+skill after upgrading `gwscli` with:
 
-Drive and Docs are the exception. Their three skills are 20 KB, mostly API
-reference for resources this sub-agent never touches, and fetching them cost
-three turns before a document question read anything. So the six lines of it
-that matter — the command shape, the flag table, and the three Drive commands
-with their export `mimeType`s — are written into the instruction instead, and
-the instruction says not to load those three. `load_skill` is still how Gmail,
-Calendar and Keep are reached.
-
-Refresh them with `gws generate-skills`, which writes a full 93-skill tree to
-`skills/` in the working directory; copy across the ones already in
-`live/skills/`.
+```bash
+gwscli skills install --dir src/ai_terminal/live/skills --overwrite
+```
 
 #### Where the answer came from
 

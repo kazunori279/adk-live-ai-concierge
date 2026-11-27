@@ -146,6 +146,8 @@ _DOING = {
     "slides": ("docs", "Reading the slides."),
     "keep": ("keep", "Reading their notes."),
     "tasks": ("tasks", "Checking their tasks."),
+    "chat": ("mail", "Checking their chat messages."),
+    "people": ("mail", "Looking up contacts."),
 }
 
 # A command that writes a file is fetching a document, whichever service it
@@ -413,19 +415,20 @@ def _parse(command: str) -> tuple[list[str], dict | None]:
                     "error": f"Could not parse the command: {err}"}
     if not argv:
         return [], {"command": command, "error": "Empty command."}
-    if argv[0] != "gws":
+    if argv[0] != "gwscli":
         return [], {
             "command": command,
-            "error": "Only `gws` commands can be run. Start the command with `gws`.",
+            "error": "Only `gwscli` commands can be run. Start the command with `gwscli`.",
         }
     return argv[1:], None
 
 
 def _announce(argv: list[str]) -> None:
     """Say what this command is about to go and do, if it is clear enough."""
-    # Prefix, not equality: `--output=notes.md` is a single token and is as
+    # Prefix, not equality: `--destinationPath=notes.md` is a single token and is as
     # much an export as `-o notes.md` is.
-    if any(arg == "-o" or arg.startswith("--output") for arg in argv):
+    if any(arg in ("-o", "--destinationPath")
+           or arg.startswith(("--output", "--destinationPath=")) for arg in argv):
         return _progress.note(*_EXPORT)
     doing = _DOING.get(argv[0] if argv else "")
     if doing:
@@ -457,15 +460,16 @@ def cli_label(argv: list[str]) -> str:
 # generic subcommands take it inside `--params`, and a command written either
 # way is the same request. Order only breaks ties — a command names one of
 # these, not four.
-_NAMES = ("id", "message-id", "message", "document", "spreadsheet",
-          "presentation", "q", "query", *gws_cache.ID_KEYS)
+_NAMES = ("id", "message-id", "messageId", "threadId", "message", "document",
+          "spreadsheet", "presentation", "calendarId", "taskId", "taskListId",
+          "q", "query", "fullText", *gws_cache.ID_KEYS)
 
 # What narrows a request that already names its object. The same `q` over three
 # months is three questions, not one asked three times, and `gws.py:341-343`
 # tells the sub-agent to hunt an event by name in exactly that shape. Without
 # these, the second and third windows key alike and the third is refused for a
 # range nobody has read yet.
-_NARROWERS = ("timeMin", "timeMax", "startTime", "endTime", "range")
+_NARROWERS = ("timeMin", "timeMax", "startTime", "endTime", "range", "pageToken")
 
 # Parameters that change how the answer is printed rather than which answer it
 # is. Two commands differing only by one of these are one API request made
@@ -491,20 +495,32 @@ _NARROWERS = ("timeMin", "timeMax", "startTime", "endTime", "range")
 _OUTPUT = frozenset((
     "fields", "format", "pageSize", "maxResults", "prettyPrint", "quotaUser",
     "key", "access_token", "oauth_token", "userIp", "callback", "$.xgafv",
+    "snippetVerbosity", "excludeContentSnippets", "messageFormat",
+    "includeRichMetadata", "includeExternalityState",
 ))
 
 # The verbs that change the account rather than reading it. A write is never
-# the same fetch twice: three `+insert` in one question are three events, and
-# refusing the third with "you have already run this 2 times" is both false and
-# one event short. Writing is an intended path here — `gws.py:98`, `gws.py:319`
-# — and none of `summary`, `start` or `end` is in `_NAMES`, so all three of
-# those commands key on `cli_label` alone.
+# the same fetch twice: three `create_event` calls in one question are three
+# events, and refusing the third with "you have already run this 2 times" is
+# both false and one event short.
 #
 # Read off the leading subcommand words, the way :func:`cli_label` reads them,
 # rather than off the whole argv: a search for the word "send" is not a send.
 _WRITES = frozenset((
-    "+send", "+reply", "+reply-all", "+forward", "+insert", "+upload",
-    "+write", "create", "insert", "update", "patch", "delete", "send",
+    # gwscli actions
+    "create_event", "delete_event", "update_event", "respond_to_event",
+    "create_draft", "create_label", "label_message", "label_thread",
+    "unlabel_message", "unlabel_thread", "update_message_labels",
+    "trash_message", "trash_thread", "untrash_message", "untrash_thread",
+    "mark_message_spam", "mark_thread_spam", "unmark_message_spam",
+    "unmark_thread_spam", "apply_sensitive_message_label",
+    "apply_sensitive_thread_label", "copy_file", "create_file",
+    "upload_file_revision", "update_doc", "insert_dimension",
+    "update_formulas", "update_spreadsheet", "update_values",
+    "update_presentation", "complete_task", "create_task", "delete_task",
+    "uncomplete_task", "undelete_task", "update_task", "send_message",
+    # generic / legacy verbs
+    "create", "insert", "update", "patch", "delete", "send",
     "batchUpdate", "batchDelete", "trash", "untrash", "copy", "modify",
 ))
 
@@ -585,10 +601,10 @@ def _run_sync(argv: list[str], command: str) -> tuple[dict, list[tuple]]:
     # keeps a second command from writing inside the diff and having its file
     # attributed to this one. Only those three: putting the headers on is two
     # network calls a file and runs after the lock is released. See there.
-    run = f"gws {shlex.join(argv)}"
+    run = f"gwscli {shlex.join(argv)}"
 
     # Nothing returns from inside this block, because a command that failed can
-    # still have written a file — a timeout kills gws mid-export and leaves
+    # still have written a file — a timeout kills gwscli mid-export and leaves
     # whatever it had got. Returning early skipped `record`, and a cached file
     # with no header is worse than a partial one with a header saying which
     # command left it there: it is invisible to the index, the listing and the
@@ -607,7 +623,7 @@ def _run_sync(argv: list[str], command: str) -> tuple[dict, list[tuple]]:
                 )
         except FileNotFoundError:
             result = {"command": command,
-                      "error": "The gws CLI is not installed."}
+                      "error": "The gwscli CLI is not installed."}
         except subprocess.TimeoutExpired:
             result = {"command": command,
                       "error": f"Timed out after {_gws_cli.TIMEOUT}s."}
@@ -663,12 +679,12 @@ def _run_sync(argv: list[str], command: str) -> tuple[dict, list[tuple]]:
 
 
 async def gws(command: str) -> dict:
-    """Run one `gws` command and return what it printed.
+    """Run one `gwscli` command and return what it printed.
 
     Args:
         command: The whole command line as you would type it, starting with
-            `gws` — for example
-            `gws calendar events list --params '{"maxResults": 5}'`.
+            `gwscli` — for example
+            `gwscli calendar list_events --pageSize 5`.
             It is not run through a shell, so pipes and redirection do
             nothing, but quoting works as the skill documents show.
 

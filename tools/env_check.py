@@ -395,13 +395,13 @@ with tempfile.TemporaryDirectory() as _scratch:
     print("\n== the tools that answer for themselves ==")
     tool_bin = scratch / "bin"
     tool_bin.mkdir()
-    for _name in ("gws", "chromium"):
+    for _name in ("gwscli", "chromium"):
         _stub = tool_bin / _name
         _stub.write_text("#!/bin/sh\n", encoding="utf-8")
         _stub.chmod(0o755)
     A_CHROMIUM = str(tool_bin / "chromium")
-    HAVE_GWS = {"GWS_BIN": str(tool_bin / "gws")}
-    NO_GWS = "gws (no gws on PATH; install it or set GWS_BIN)"
+    HAVE_GWS = {"GWS_BIN": str(tool_bin / "gwscli")}
+    NO_GWS = "gws (no gwscli on PATH; install it or set GWS_BIN)"
     NO_CHROMIUM = ("browse (no BROWSE_CHROMIUM, and Playwright ships no "
                    "arm64 Linux build)")
     NO_CHROMIUM_INSTALL = ("browse (no BROWSE_CHROMIUM, and Playwright Chromium is "

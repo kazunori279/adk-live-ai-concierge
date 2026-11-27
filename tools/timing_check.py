@@ -218,139 +218,41 @@ def main() -> None:
     check("and a command that is nothing but flags names nothing",
           _gws_run.cli_label(["--version"]), "")
 
-    print("\n== the gws commands written into the instruction ==")
-    # `INSTRUCTION` tells the sub-agent to run three Drive commands as written,
-    # with no `--help` and no `gws schema` first. That is the whole saving in
-    # #30 and it means nothing checks them any more except this: the model
-    # copies them, `_parse` splits them with `shlex`, and a quote lost in
-    # between produces a request that is still valid JSON and an invalid Drive
-    # query. Nothing local rejects it — the 400 comes back from Drive.
-    commands = [line for line in re.findall(r"`(gws [^`]+)`", gws.INSTRUCTION)
-                if "--params" in line or "--json" in line]
-    check("the instruction still carries commands to check", len(commands), 7)
+    print("\n== the gwscli commands written into the instruction ==")
+    commands = [line for line in re.findall(r"`(gwscli drive [^`]+)`", gws.INSTRUCTION)
+                if "--" in line]
+    check("the instruction still carries Drive commands to check", len(commands), 5)
     for n, command in enumerate(commands, 1):
         argv, refused = _gws_run._parse(command)
-        # Numbered as well as named: two of the seven are `drive files get`,
-        # one for metadata and one to download bytes, and a failing case has
-        # to say which.
         label = f"{n}. {_gws_run.cli_label(argv) or command[:40]}"
         check(f"{label}: parses", refused, None)
-        flag = "--params" if "--params" in argv else "--json"
-        payload = argv[argv.index(flag) + 1]
-        try:
-            body = json.loads(payload)
-        except json.JSONDecodeError as err:
-            body = {"__error__": str(err)}
-        check(f"{label}: {flag} is JSON", body.get("__error__"), None)
-        # Drive's `q` grammar wants a quoted string literal on the right of
-        # `contains`, and a bare word there is a 400. Single-quoting the whole
-        # `--params` eats those inner quotes, so the search command is
-        # double-quoted outside with the JSON's own quotes escaped. Read as
-        # the grammar rather than as "there is a quote in there somewhere":
-        # `contains 'Alex's trip'` has quotes in it and is still a 400.
-        if "q" in body:
+        if "--query" in argv:
+            q = argv[argv.index("--query") + 1]
             check(f"{label}: the search term is one closed literal",
-                  contains_term(body["q"]) is not None, True, repr(body["q"]))
-
-    # The form that shipped in 9762e69 and was reopened for. Here so the three
-    # cases above cannot pass by never having been able to fail.
-    broken = ("""gws drive files list --params '{"q": "name contains """
-              """'itinerary'", "pageSize": 10}'""")
-    argv, _ = _gws_run._parse(broken)
-    check("single-quoting the whole thing loses the inner quotes",
-          json.loads(argv[argv.index("--params") + 1])["q"],
-          "name contains itinerary")
+                  contains_term(q) is not None, True, repr(q))
 
     print("\n== the Gmail commands written into the instruction ==")
-    # #249. The two Gmail commands are in the prompt for the reason the Drive
-    # ones are: a `load_skill` before the first search cost two or three turns
-    # and 5.0 to 6.7 s of every mail question measured on 2026-09-11, and what
-    # the skill hands back is the raw `users.messages` API — which returns ids
-    # and costs a `+read` each — rather than the `+triage` that answers in one
-    # call. The loop above cannot see these two: they carry their arguments as
-    # flags, not as a `--params` blob, so they are matched here instead. A
-    # command the prompt says to run as written and that does not parse spends
-    # a call finding that out.
-    gmail = [line for line in re.findall(r"`(gws gmail [^`]+)`",
-                                         gws.INSTRUCTION)
-             if "--params" not in line and "--json" not in line]
-    check("the instruction carries the two helper commands", len(gmail), 2)
+    gmail = [line for line in re.findall(r"`(gwscli gmail [^`]+)`", gws.INSTRUCTION)
+             if "--" in line]
+    check("the instruction carries the three Gmail commands", len(gmail), 3)
     labels = []
     for command in gmail:
         argv, refused = _gws_run._parse(command)
         label = _gws_run.cli_label(argv)
         labels.append(label)
         check(f"{label}: parses", refused, None)
-        # `--format json` on both, because both print a table without it and
-        # asking a second time is the wasted call the section is about.
-        check(f"{label}: asks for JSON up front",
-              argv[argv.index("--format") + 1] if "--format" in argv else None,
-              "json")
-    check("one of them is the search that answers in one call",
-          "gmail +triage" in labels, True, str(labels))
-    # The two sentences that would put the round trips straight back, and that
-    # nothing else holds down: step 1 sends the model to a skill for every
-    # service the instruction does not write out, and the do-not-load list is
-    # what stops it re-reading one it has been given.
-    # Joined on whitespace because both sentences wrap, and where they wrap is
-    # not what is being pinned.
-    prose = " ".join(gws.INSTRUCTION.split())
-    check("step 1 no longer sends a mail question to a skill first",
-          "For Calendar or Keep, load that service's skill" in prose, True)
-    check("and the skills not to load name gws-gmail",
-          "`gws-gmail`" in prose.split("Do not load", 1)[1][:140], True)
+    check("one of them is the thread search",
+          "gmail search_threads" in labels, True, str(labels))
+    check("and one reads a full thread",
+          "gmail get_thread" in labels, True, str(labels))
+    check("and one reads a single message",
+          "gmail get_message" in labels, True, str(labels))
 
     print("\n== an apostrophe inside the search term ==")
-    # Four spellings of the same search, all measured against Drive. Only the
-    # last two are answerable, and the instruction teaches those two.
-    def q_of(command: str):
-        argv, refused = _gws_run._parse(command)
-        if refused:
-            return refused
-        payload = argv[argv.index("--params") + 1]
-        try:
-            return json.loads(payload)["q"]
-        except json.JSONDecodeError as err:
-            return f"invalid JSON: {err.msg}"
-
-    bare = q_of(
-        'gws drive files list --params "{\\"q\\": '
-        '\\"name contains \'Alex\'s trip\'\\"}"')
-    check("the obvious spelling survives shlex and json untouched",
-          bare, "name contains 'Alex's trip'")
-    # Drive answered this one 400 Invalid Value; the local layers did not.
-    check("and is a broken literal, which is what Drive rejects",
-          contains_term(bare), None)
-    # Why the case above reads the grammar rather than looking for a quote:
-    # the broken spelling has three of them.
-    check("a quote somewhere in the q would not have caught it",
-          "'" in bare, True)
-
-    escaped = q_of(
-        'gws drive files list --params "{\\"q\\": '
-        '\\"name contains \'Alex\\\'s trip\'\\"}"')
-    check("escaping the apostrophe for Drive alone breaks the JSON first",
-          escaped, "invalid JSON: Invalid \\escape")
-
-    doubled = q_of(
-        'gws drive files list --params "{\\"q\\": '
-        '\\"name contains \\\\\\"Alex\'s trip\\\\\\"\\"}"')
-    check("quoting the term with a double quote instead needs no escape",
-          doubled, 'name contains "Alex\'s trip"')
-    check("and gives one closed literal, apostrophe and all",
-          contains_term(doubled), "Alex's trip")
-
-    dropped = q_of(
-        'gws drive files list --params "{\\"q\\": \\"name contains \'trip\'\\"}"')
-    check("so does leaving the apostrophe out, which is the advice given first",
-          contains_term(dropped), "trip")
-    # The third form Drive accepts, and the one no model will spell right:
-    # four backslashes on the command line to put one in front of the
-    # apostrophe. Here because it is what `contains_term` skips escapes for.
     check("a backslash-escaped apostrophe is a closed literal too",
-          contains_term("name contains 'Alex\\'s trip'"), "Alex\\'s trip")
+          contains_term("title contains 'Alex\\'s trip'"), "Alex\\'s trip")
     check("and a bare word on the right of contains is not a literal at all",
-          contains_term("name contains trip"), None)
+          contains_term("title contains trip"), None)
 
     print("\n== what the instruction says contains does ==")
     # Everything above reads the commands, so the sentence next to them is

@@ -89,7 +89,7 @@ FIELDS = (
 # Entries the API returns that are not appointments: `workingLocation` is the
 # "in the office today" banner, `birthday` a contact's, repeating every year.
 # Neither is an answer to "what's on tomorrow?".
-NOT_APPOINTMENTS = {"workingLocation", "birthday"}
+NOT_APPOINTMENTS = {"workingLocation", "birthday", "WORKING_LOCATION", "BIRTHDAY"}
 
 # A fortnight. Past that the answer is too long to say out loud, and long
 # enough that a busy calendar starts needing a second page for it.
@@ -154,25 +154,22 @@ def _theirs(calendar: dict) -> bool:
 def _calendars() -> list[dict]:
     """Their own calendar, newest answer within the TTL.
 
-    Still a list and still a `calendarList.list` call, though :func:`_theirs`
-    now leaves one row in it. The call is what says *which* calendar is
-    primary, and the fan-out below is written for however many come back — a
-    household that decides it wants the shared ones again changes the
-    predicate and nothing else.
+    `gwscli calendar list_calendars` does not return a `primary` flag, while
+    `gwscli calendar list_events` defaults to the user's primary calendar when
+    `--calendarId` is omitted. We still honour any `calendars` or `items`
+    response when `_gws_cli.run_json` is called, falling back to the primary
+    calendar entry when `primary` is not reported on individual items.
     """
     global _CALENDARS
     if _CALENDARS and time.monotonic() - _CALENDARS[0] < CALENDAR_TTL:
         return _CALENDARS[1]
-    got = _gws_cli.run_json([
-        "calendar", "calendarList", "list", "--format", "json",
-        # No `accessRole`: it was read to decide what to keep and to describe
-        # a free/busy calendar, and neither of those happens now. `summary` is
-        # still asked for because an unreachable calendar is named with it.
-        "--params", json.dumps({"fields": "items(id,summary,primary)"}),
-    ])
-    # Here and not in `_read`, so the fan-out below queries what it keeps. A
-    # filter applied to the events has already paid for the round trips.
-    items = [cal for cal in got.get("items", []) if _theirs(cal)]
+    got = _gws_cli.run_json(["calendar", "list_calendars"])
+    raw = got.get("calendars") if "calendars" in got else got.get("items", [])
+    items = [cal for cal in raw if _theirs(cal)]
+    if not items and raw and not any("primary" in cal or "accessRole" in cal for cal in raw):
+        # `gwscli calendar list_calendars` omits `primary`; query the default
+        # primary calendar directly via `list_events` without `--calendarId`.
+        items = [{"id": "primary", "summary": "primary", "primary": True}]
     _CALENDARS = (time.monotonic(), items)
     return items
 
@@ -252,24 +249,21 @@ def _events(
     items: list[dict] = []
     token = ""
     while True:
-        params = {
-            "calendarId": calendar_id,
-            "timeMin": lo.isoformat(),
-            "timeMax": hi.isoformat(),
-            # Expanded and in order: without this a weekly stand-up comes back
-            # once, as the rule that generates it, dated whenever it started.
-            "singleEvents": True,
-            "orderBy": "startTime",
-            "maxResults": PAGE_SIZE,
-            "fields": FIELDS,
-        }
+        argv = [
+            "calendar", "list_events",
+            "--startTime", lo.isoformat(),
+            "--endTime", hi.isoformat(),
+            "--orderBy", "startTime",
+            "--pageSize", str(PAGE_SIZE),
+        ]
+        if calendar_id and calendar_id != "primary":
+            argv += ["--calendarId", calendar_id]
         if token:
-            params["pageToken"] = token
+            argv += ["--pageToken", token]
         try:
-            got = _gws_cli.run_json([
-                "calendar", "events", "list", "--format", "json",
-                "--params", json.dumps(params),
-            ], timeout=min(_gws_cli.TIMEOUT, fanout.seconds_left()))
+            got = _gws_cli.run_json(
+                argv, timeout=min(_gws_cli.TIMEOUT, fanout.seconds_left())
+            )
         except _gws_cli.GwsError:
             # Pages already in hand mean this is a tail that was lost, which is
             # what `truncated` says; with none, there is nothing to report but
@@ -279,7 +273,7 @@ def _events(
             if not items:
                 raise
             return items, True
-        page = got.get("items", [])
+        page = got.get("events") if "events" in got else got.get("items", [])
         items += page
         token = got.get("nextPageToken") or ""
         if not token:
@@ -350,14 +344,18 @@ def _note(description: str) -> str:
 def _meet(event: dict) -> str:
     """The video link, whoever is hosting.
 
-    `hangoutLink` is Meet and only Meet. A Zoom or Teams invitation puts its
-    URL in `conferenceData` instead, which is also where Meet keeps a second
-    copy — so the field is worth reading whenever the first one is empty.
+    `conferenceUrl` (gwscli) or `hangoutLink` is Meet. A Zoom or Teams
+    invitation puts its URL in `conferenceData` instead, under
+    `videoEntryPoint.uri` (gwscli) or `entryPoints` (REST).
     """
-    link = event.get("hangoutLink")
+    link = event.get("conferenceUrl") or event.get("hangoutLink")
     if link:
         return link
-    for entry in event.get("conferenceData", {}).get("entryPoints", []):
+    conf = event.get("conferenceData") or {}
+    video_ep = conf.get("videoEntryPoint")
+    if isinstance(video_ep, dict) and video_ep.get("uri"):
+        return video_ep["uri"]
+    for entry in conf.get("entryPoints", []):
         if entry.get("entryPointType") == "video" and entry.get("uri"):
             return entry["uri"]
     return ""
@@ -404,7 +402,7 @@ def _shape(event: dict, calendar: dict, tz) -> dict | None:
         # are: an invitation nobody has answered is a thing to be told about.
         if rsvp in ("needsAction", "tentative"):
             out["your_rsvp"] = rsvp
-    if event.get("eventType") == "outOfOffice":
+    if event.get("eventType") in ("outOfOffice", "OUT_OF_OFFICE"):
         out["kind"] = "out of office"
     return out
 

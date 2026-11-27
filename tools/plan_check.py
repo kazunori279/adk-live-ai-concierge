@@ -810,7 +810,7 @@ async def gws_clock_cases() -> None:
     _gws_run._run_sync = never
     try:
         with _gws_run.budget(seconds=_gws_run.RESERVE / 2):
-            refused = await _gws_run.gws("gws gmail messages list")
+            refused = await _gws_run.gws("gwscli gmail search_threads")
         check("a refused command comes back as an error, not an answer",
               refused.get("error"), _gws_run.OUT_OF_TIME)
         check("and nothing was run", ran, [],
@@ -820,9 +820,9 @@ async def gws_clock_cases() -> None:
 
 
 def _read(ident: str, **params) -> str:
-    """One `gmail messages get`, however much of the message is asked for."""
+    """One `gmail get_message`, however much of the message is asked for."""
     blob = json.dumps({"userId": "me", "id": ident, **params})
-    return f"gws gmail messages get --params '{blob}'"
+    return f"gwscli gmail messages get --params '{blob}'"
 
 
 async def gws_repeat_cases() -> None:
@@ -1052,7 +1052,7 @@ async def gws_false_refusal_cases() -> None:
     # `end` is in `_NAMES` and the skill writes them as plain flags, so all
     # three of these used to key on `calendar +insert` alone: two events landed
     # instead of three, and the third was told it had already run twice.
-    inserts = [f"gws calendar +insert --summary {what} --start 2026-09-10"
+    inserts = [f"gwscli calendar create_event --summary {what} --start 2026-09-10"
                for what in ("Standup", "Review", "Retro")]
     check("three events in one question are three events",
           await sequence(inserts), [False] * 3)
@@ -1060,22 +1060,22 @@ async def gws_false_refusal_cases() -> None:
     check("a write is keyed on nothing at all",
           _gws_run._writes(shlex.split(inserts[0])[1:]), True)
 
-    sends = ["gws gmail +send --to a@b.c --subject one --body hi",
-             "gws gmail +send --to a@b.c --subject two --body hi",
-             "gws gmail +send --to a@b.c --subject three --body hi"]
+    sends = ["gwscli gmail create_draft --to a@b.c --subject one --body hi",
+             "gwscli gmail create_draft --to a@b.c --subject two --body hi",
+             "gwscli gmail create_draft --to a@b.c --subject three --body hi"]
     check("so are three mails", await sequence(sends), [False] * 3)
 
     # The generic spelling of the same thing, where the verb is a subcommand
     # word rather than a `+` shortcut.
     check("and the generic verbs count as writes",
-          [_gws_run._writes(shlex.split(f"gws drive files {verb}")[1:])
+          [_gws_run._writes(shlex.split(f"gwscli drive files {verb}")[1:])
            for verb in ("create", "update", "delete", "copy", "list")],
           [True, True, True, True, False])
     # Read off the leading words, so a value cannot masquerade as a verb. This
     # fails open either way — a read mistaken for a write is only untallied —
     # but an untallied read is the bug this rule exists to catch.
     check("a search for the word is not a send",
-          _gws_run._writes(shlex.split("gws gmail +search --query send")[1:]),
+          _gws_run._writes(shlex.split("gwscli gmail search_threads --query send")[1:]),
           False)
     # Writes still cost the question, or twelve of them empty the budget for
     # free. Only the repeat tally skips them. Through `gws` and not through
@@ -1099,7 +1099,7 @@ async def gws_false_refusal_cases() -> None:
     def window(lo: str, hi: str) -> str:
         blob = json.dumps({"calendarId": "primary", "q": "dentist",
                            "timeMin": lo, "timeMax": hi})
-        return f"gws calendar events list --params '{blob}'"
+        return f"gwscli calendar events list --params '{blob}'"
 
     months = [window("2026-05-01", "2026-05-31"),
               window("2026-06-01", "2026-06-30"),
@@ -1120,30 +1120,24 @@ async def gws_false_refusal_cases() -> None:
 
     # A range is the sheets spelling of a window, and it arrives as a plain
     # flag rather than inside a blob.
-    quarters = [f"gws sheets +read --spreadsheet SID --range Q{n}"
+    quarters = [f"gwscli sheets get_values --spreadsheetId SID --range Q{n}"
                 for n in (1, 2, 3)]
     check("three ranges of one sheet are three reads",
           await sequence(quarters), [False] * 3)
     check("while one range three times is not",
           await sequence(quarters[:1] * 3), [False, False, True])
 
-    # `_NAMES` carried `message`, and `_flag` only matches `--message`; the
-    # real flag is `--message-id`, 21 times across the vendored skills and
-    # never once bare. So every `+forward` in a question keyed alike.
-    forwards = [f"gws gmail +forward --message-id {mid} --to a@b.c"
+    forwards = [f"gwscli gmail create_draft --messageId {mid} --to a@b.c"
                 for mid in ("19e8186d", "19e8199c", "1a079505")]
-    check("three forwards of three messages are three messages",
+    check("three drafts of three messages are three messages",
           await sequence(forwards), [False] * 3)
     check("and the id is in the key",
           "19e8186d" in _gws_run._target(shlex.split(forwards[0])[1:]), True)
-    # `+forward` is a write, so the case above passes on the write exemption
-    # alone. `+read` is the same flag on the path where the id has to be in the
-    # key, and it is the one that pins the flag name.
-    reads = [f"gws gmail +read --message-id {mid} --headers"
+    reads = [f"gwscli gmail get_message --messageId {mid}"
              for mid in ("19e8186d", "19e8199c", "1a079505")]
     check("as it is for a read, which is not exempt from the rule",
           [_gws_run._target(shlex.split(r)[1:]) for r in reads],
-          [f"gmail +read {mid}"
+          [f"gmail get_message {mid}"
            for mid in ("19e8186d", "19e8199c", "1a079505")])
     check("so three messages read in one question are three reads",
           await sequence(reads), [False] * 3)
@@ -1156,22 +1150,22 @@ async def gws_false_refusal_cases() -> None:
     def resolve(proposal: str) -> str:
         blob = json.dumps({"fileId": "F1", "proposalId": proposal,
                            "action": "ACCEPT"})
-        return f"gws drive accessproposals resolve --params '{blob}'"
+        return f"gwscli drive accessproposals resolve --params '{blob}'"
 
     def comment(cid: str) -> str:
         blob = json.dumps({"fileId": "F1", "commentId": cid, "fields": "*"})
-        return f"gws drive comments get --params '{blob}'"
+        return f"gwscli drive comments get --params '{blob}'"
 
     def label(lid: str) -> str:
         params = json.dumps({"fileId": "F1"})
         body = json.dumps({"labelModifications": [{"labelId": lid}]})
-        return (f"gws drive files modifyLabels --params '{params}' "
+        return (f"gwscli drive files modifyLabels --params '{params}' "
                 f"--json '{body}'")
 
     def row(value: str) -> str:
         params = json.dumps({"spreadsheetId": "S1", "range": "Sheet1!A1"})
         body = json.dumps({"values": [[value]]})
-        return (f"gws sheets spreadsheets values append --params '{params}' "
+        return (f"gwscli sheets spreadsheets values append --params '{params}' "
                 f"--json '{body}'")
 
     def getf(**kw) -> str:
@@ -1180,7 +1174,7 @@ async def gws_false_refusal_cases() -> None:
 
     def msg(fmt: str) -> str:
         blob = json.dumps({"userId": "me", "id": "M1", "format": fmt})
-        return f"gws gmail users messages get --params '{blob}'"
+        return f"gwscli gmail users messages get --params '{blob}'"
 
     check("three proposals on one file are three writes",
           await sequence([resolve(p) for p in ("P1", "P2", "P3")]),
@@ -1231,7 +1225,7 @@ async def gws_false_refusal_cases() -> None:
     # that actually reaches this: with a `q` alongside, `_NAMES` no longer
     # short-circuits, but the blob carries the sizes either way.
     check("and bumping the page size is not a new question",
-          await sequence([f"gws drive files list --params '{{\"pageSize\": "
+          await sequence([f"gwscli drive files list --params '{{\"pageSize\": "
                           f"{n}}}'" for n in (5, 25, 100)]),
           [False, False, True])
     check("under gmail's spelling of the same parameter too",
@@ -1240,23 +1234,19 @@ async def gws_false_refusal_cases() -> None:
           _gws_run._target(["gmail", "users", "messages", "list", "--params",
                             json.dumps({"q": "x", "maxResults": 5})]),
           "maxResults is pageSize by another name")
-    # The other eight names had no case at all: dropping `$.xgafv`, `quotaUser`
-    # or any of the credential parameters from `_OUTPUT` left the whole suite
-    # green. Two cases for the set — the membership written down, because a
-    # sweep over the set itself would pass whatever the set happens to hold,
-    # and then the sweep, because being in the list is not the same as being
-    # dropped.
     check("and _OUTPUT is the closed list its comment claims",
           sorted(_gws_run._OUTPUT),
           sorted(("fields", "format", "pageSize", "maxResults", "prettyPrint",
                   "quotaUser", "key", "access_token", "oauth_token", "userIp",
-                  "callback", "$.xgafv")),
+                  "callback", "$.xgafv", "snippetVerbosity",
+                  "excludeContentSnippets", "messageFormat",
+                  "includeRichMetadata", "includeExternalityState")),
           "adding a name here means arguing for it in the comment")
     check("and every name in it drops out of the key",
           sorted(n for n in _gws_run._OUTPUT if getf(**{n: "1"}) != getf()),
           [])
     check("while a different page of the same search is",
-          await sequence([f"gws drive files list --params "
+          await sequence([f"gwscli drive files list --params "
                           f"'{{\"q\": \"x\", \"pageToken\": \"{t}\"}}'"
                           for t in ("p1", "p2", "p3")]),
           [False, False, False], "pageToken is the mechanism, not the size")

@@ -591,7 +591,7 @@ def reach_cases() -> None:
     for corner in ("src/ai_terminal/live/main.py",
                    "src/ai_terminal/live/static/js/app.js",
                    "src/ai_terminal/live/static/css/style.css",
-                   "src/ai_terminal/live/skills/gws-shared/SKILL.md",
+                   "src/ai_terminal/live/skills/gwscli/SKILL.md",
                    "deploy/ai-terminal-kiosk.service",
                    "tools/sources_check.py",
                    "README.md"):

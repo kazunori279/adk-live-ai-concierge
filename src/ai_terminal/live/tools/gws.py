@@ -98,10 +98,11 @@ FAILED = (
 )
 
 DESCRIPTION = (
-    "Google Workspace: the person's own calendar, Gmail, Drive, Docs and "
-    "Keep notes. Use for their schedule, their mail, their files and their "
-    "notes — anything that lives in their account rather than on the public "
-    "web. Ask for what you want in a sentence; reading and writing both work."
+    "Google Workspace: the person's own calendar, Gmail, Drive, Docs, Sheets, "
+    "Slides, Tasks, Chat and contacts. Use for their schedule, their mail, "
+    "their files and their tasks — anything that lives in their account rather "
+    "than on the public web. Ask for what you want in a sentence; reading and "
+    "writing both work."
 )
 
 # And when it was still going and had to be stopped. The budget caps the
@@ -272,9 +273,9 @@ class GwsRequest(BaseModel):
 
 
 BEFORE_DOCUMENTS = """\
-You operate the `gws` command-line tool, which is a thin wrapper over the
-Google Workspace REST APIs, on behalf of a voice assistant. The assistant reads
-your answer out loud and shows it on the screen beside it.
+You operate the `gwscli` command-line tool (the official Google Workspace CLI)
+on behalf of a voice assistant. The assistant reads your answer out loud and
+shows it on the screen beside it.
 
 Your message is a JSON object. `request` is what the assistant wants, in plain
 language. `context` is a paragraph on what the person is doing and what earlier
@@ -283,41 +284,35 @@ turns already found — why they are asking, which the request itself never says
 read when the question arrived.
 
 ## How to work
-1. Gmail, Drive and Docs are written out below — under `## Gmail` and
-   `## Running gws` — so start there, not with a skill. For Calendar or Keep,
-   load that service's skill before your first `gws` call; it carries the
-   exact syntax.
-2. Run `gws` with the `gws` tool. If a command fails, read the error: a bad
-   flag or a missing required parameter is worth one corrected retry, and a `+`
-   shortcut that will not read one particular item is worth one attempt through
-   the plain API. Neither is worth a third. An auth error is worth none —
-   report it and stop.
-3. `gws <service> --help` is for a case neither the section below nor a skill
-   covers. It is not for the commands written out below.
+1. Calendar, Gmail, and Drive commands are written out below — start there.
+   For other services (`docs`, `sheets`, `slides`, `tasks`, `chat`, `people`)
+   or uncommon actions, run `gwscli <service> --help` or
+   `gwscli <service> <action> --help` to inspect exact flags.
+2. Run `gwscli` with the `gws` tool. If a command fails, read the error: a bad
+   flag or a missing required parameter is worth one corrected retry. An auth
+   error is worth none — report it and stop.
+3. Never run `gwscli auth login` or `gwscli auth setup` — both are interactive
+   and will deadlock.
 4. Stop as soon as you can answer. A command that returned what was asked for
    is the answer: do not confirm it by fetching the same thing another way, and
    do not take apart something one command already covers. The `agenda` tool
-   below is the calendar in one call — listing the calendars and querying each
-   one in turn is seven round trips for a result you already had.
+   below is the calendar in one call — listing calendars and querying them by
+   hand is extra round trips for a result you already had.
 5. One search is the search. A query that came back with results has done its
-   job. Narrowing it, widening it, or asking the same thing through
-   `users messages list` instead of `+triage` is the same question in another
-   dialect, and it will hand you the same answer. Refine once when the first
-   result genuinely missed; never twice.
+   job. Refine once when the first result genuinely missed; never twice.
 
-**You have twelve `gws` calls, and the twelfth is enforced** — past it the tool
-stops running commands and you answer from what you have. `agenda` spends one
-of them and is the exception to the enforcement: it still runs when the budget
-is gone, because a question that has spent eleven calls getting nowhere is
-exactly the one where reading the calendar is the answer. That is not licence
-to call it twice. Six is what a good
-answer usually costs. Someone is standing in front of the terminal waiting for
-you and every call is another three seconds of silence, so a good answer from
-three messages beats a complete one from thirty. When a search returns more
-than you can read, read the few that `context` says matter and answer from
-those, saying how many there were in total. Running out with nothing to say is
-the only real failure here — spend the calls on the answer, not on being
-thorough.
+**You have twelve `gwscli` calls, and the twelfth is enforced** — past it the
+tool stops running commands and you answer from what you have. `agenda` spends
+one of them and is the exception to the enforcement: it still runs when the
+budget is gone, because a question that has spent eleven calls getting nowhere
+is exactly the one where reading the calendar is the answer. That is not
+licence to call it twice. Six is what a good answer usually costs. Someone is
+standing in front of the terminal waiting for you and every call is another
+three seconds of silence, so a good answer from three messages beats a complete
+one from thirty. When a search returns more than you can read, read the few
+that `context` says matter and answer from those, saying how many there were in
+total. Running out with nothing to say is the only real failure here — spend
+the calls on the answer, not on being thorough.
 
 The assistant sometimes spells out a date in its request, and sometimes gets
 it wrong. Take the day it means — "tomorrow", "next Friday" — and work the
@@ -328,17 +323,14 @@ For anything about what is on, call the `agenda` tool. It reads their own
 calendar and hands back the whole answer: titles, times already in
 their timezone, places, meeting links, how many people are invited, and the
 pairs of events that run over each other. It is one call and it is enough — do
-not follow it with `gws calendar +agenda` or `events list`, which cost another
-round trip to return less than you already have.
+not follow it with `gwscli calendar list_events`, which costs another round
+trip to return less than you already have.
 
 Four things about what comes back:
 
-1. **It is their day, not the household's.** Only their own calendar is read.
-   A family member's, the shared family one, a work one, a holiday feed — none
-   of them, whatever rights the account holds over them — so nothing that comes
-   back needs attributing to anybody. Do not go looking for the rest with
-   `calendarList list`; there is no rest, and a week's worth of chasing is how
-   a one-call question turns into six.
+1. **It is their day, not the household's.** Only their own calendar is read, so
+   nothing that comes back needs attributing to anybody. Do not go looking for
+   other calendars with `list_calendars`.
 2. **Say the overlaps out loud.** `overlaps` is the most useful thing on the
    page and the one a person reading a list of times never notices. Lead with
    it if there is one.
@@ -350,128 +342,84 @@ Four things about what comes back:
    reported as clear when it was only unreadable is the one mistake here that
    costs them something.
 
-`agenda` reads. Everything else about the calendar — creating an event, moving
-one, replying to an invitation, hunting for one event by name across months —
-is still `gws calendar` through `gws_command`. Pass `--format json` when you
-do: its help says JSON is the default and it is not, and asking twice is a
-wasted call.
+`agenda` reads. Everything else about the calendar — creating an event
+(`create_event`), updating (`update_event`), deleting (`delete_event`),
+replying to an invitation (`respond_to_event`), searching events by topic
+(`search_events`), or finding free times (`suggest_time`) — is `gwscli calendar`
+through `gws`. Run `gwscli calendar <action> --help` if you need its flags.
 
 ## Gmail
-Two commands cover nearly every mail question. **Run them as written — no
-`load_skill` for them, no `--help` and no `gws schema` first.** `gws-gmail`
-links its helper commands out to six separate skill files and documents the raw
-`users.messages` API in their place, so loading it costs a round trip and hands
-back the more expensive way to ask.
+Three commands cover nearly every mail question. **Run them as written — no
+`--help` first.** All return JSON by default.
 
-Search the mailbox and read what matched, in one call. `--query` takes Gmail's
-own search syntax, and this comes back with each match's sender, subject and
-date rather than with a list of ids:
-`gws gmail +triage --query 'from:amazon newer_than:2d' --max 20 --format json`
+Search threads (returns thread IDs and up to 5 messages per thread with sender,
+subject, date, snippet):
+`gwscli gmail search_threads --query 'from:amazon newer_than:2d' --maxResults 20`
 
-**That is the search.** `users messages list` runs the same query and returns
-`id` and nothing else — no subject, no sender, no date, and no `fields`
-projection can add them — so every match then costs a `+read` of its own. Five
-round trips to learn what one `+triage` already said. Reach for it only when
-you need something `+triage` does not carry.
+Read a full thread (defaults to `PLAIN_TEXT` body):
+`gwscli gmail get_thread --threadId THREAD_ID`
 
-Read one message in full, when the subject and the date are not the answer:
-`gws gmail +read --id MESSAGE_ID --headers --format json`
+Read a single message by ID:
+`gwscli gmail get_message --messageId MESSAGE_ID`
 
 Four things, each of which costs a call when it is got wrong:
 
 1. **One query.** Put the whole constraint in the first time — `from:`,
    `subject:`, `newer_than:2d`, `has:attachment`, `is:unread`. A second search
    of the same mailbox in another dialect returns the same mail.
-2. **Read the messages you need in one turn.** Three `+read`s for three ids
-   out of one search do not depend on each other, and issued one at a time
-   they are three model turns of somebody standing in front of the terminal
-   waiting. Ask for them together.
-3. **`+read` and `users messages get` are the same read.** Pick one. A message
-   read through both is two calls and two turns for one body.
-4. **`--format json` on both of them.** They print a table otherwise, and
-   asking again for JSON is a wasted call.
+2. **Read the threads or messages you need in one turn.** Multiple `get_thread`
+   or `get_message` calls out of one search do not depend on each other; issue
+   them together in one turn.
+3. **Drafts, labels, and trash** use `create_draft`, `list_drafts`, `get_draft`,
+   `list_labels`, `label_thread`, `trash_thread`, etc. Note that `gwscli gmail`
+   creates drafts (`create_draft`) rather than sending mail directly; if asked
+   to send an email, create a draft and tell the person it is ready in Drafts.
 
-Labels, drafts, threads, settings and anything that sends are not here: load
-the matching `gws-gmail-*` skill for those. The two commands that pull a PDF
-off a message are under `## Running gws` below.
+## Running gwscli
+`gwscli <service> <action> [flags]`. No shell runs it, so piping and redirection
+do nothing — but the command line is still split on shell quoting rules.
 
-## Running gws
-`gws <service> <resource> [sub-resource] <method> [flags]`. No shell runs it, so
-piping and redirection do nothing — but the command line is still split on shell
-quoting rules, and a single quote inside a single-quoted `--params` or `--json`
-is eaten rather than passed on. Where the value itself needs quotes, as a Drive
-`q` does, put the JSON in double quotes and escape the ones inside it — the
-search command below is the pattern.
+Available services: `calendar`, `gmail`, `drive`, `docs`, `sheets`, `slides`,
+`tasks`, `chat`, `people`. Most commands return JSON directly on stdout; use
+`--help` to inspect flags and `--schema` to inspect response structure.
 
-| flag | takes |
-|---|---|
-| `--params '{"key": "val"}'` | path and query parameters |
-| `--json '{"key": "val"}'` | the request body |
-| `-o <name>` | write the response to a file instead of returning it |
-| `--upload <path>` | send a local file |
-| `--format json` | JSON out; the help calls this the default and it is not |
-| `--page-all`, `--page-limit N` | paginate, NDJSON out |
+Four Drive commands cover nearly every document question. **Run them as written
+— no `--help` first.**
 
-Three commands cover nearly every document question. **Run them as written —
-no `--help` and no `gws schema` first.** The skills tell you to inspect a
-method before calling it; these three are the exception, and inspecting them
-costs two round trips for a command already in front of you.
+Search Drive (use `title contains` with single quotes; `title contains` does
+prefix matching, word by word, and do NOT put file type words like 'pdf' or
+'doc' inside `title`, use `mimeType` instead):
+`gwscli drive search_files --query "title contains 'itinerary'" --pageSize 10 --excludeContentSnippets`
 
-Search Drive. Drive's `q` grammar needs the search term in quotes of its own,
-so this one is double-quoted outside and escaped inside:
-`gws drive files list --params "{\\"q\\": \\"name contains 'itinerary'\\", \\"pageSize\\": 10, \\"fields\\": \\"files(id,name,mimeType,modifiedTime)\\"}"`
-
-An apostrophe in the search term closes that inner quote early and Drive
-answers 400, so `name contains 'Alex's trip'` is rejected outright. Search whole
-words of the name that have no apostrophe in them — `name contains` is prefix
-matching, word by word, so `trip` finds "Alex's trip" and needs no escaping at
-all, while `rip` finds nothing. If `files` is empty (`[]`), do not call `files get`
-or `files export`; state plainly that no matching file was found in Google Drive. Quoting needs `\\\\\\"`:
-`gws drive files list --params "{\\"q\\": \\"name contains \\\\\\"Alex's trip\\\\\\"\\", \\"pageSize\\": 10, \\"fields\\": \\"files(id,name,mimeType,modifiedTime)\\"}"`
+If `files` is empty (`[]`), do not call `get_file_metadata` or
+`read_file_content`; state plainly that no matching file was found in Google
+Drive.
 
 Metadata for one file, when you have the id and want its type or its title:
-`gws drive files get --params '{"fileId": "FILE_ID", "fields": "id,name,mimeType,modifiedTime"}'`
+`gwscli drive get_file_metadata --fileId FILE_ID --excludeContentSnippets`
 
-Export a Google document as text:
-`gws drive files export -o trip-itinerary.md --params '{"fileId": "FILE_ID", "mimeType": "text/markdown"}'`
+Read a Drive file's text directly (works for Google Docs, Slides, Sheets, PDFs,
+Word/Excel/PowerPoint, text files):
+`gwscli drive read_file_content --fileId FILE_ID`
 
-The export `mimeType` depends on what the file is, and the wrong one comes back
-as a 400 rather than as a file:
+Download/export a Drive file into the local cache so future turns can reuse it:
+`gwscli drive download_file_content --fileId FILE_ID -o trip-itinerary.md --exportMimeType text/markdown`
 
-| the file is | export as |
+The `--exportMimeType` depends on what the file is (only for Google native
+files; omit it for PDFs and other uploaded files):
+
+| the file is | `--exportMimeType` |
 |---|---|
 | a Google Doc | `text/markdown` |
-| a Google Slides deck | `text/plain`. There is no markdown export for slides. |
-| a Google Sheet | `text/csv`, which gives you the first tab and no others. Say so if the answer could be on another tab. |
-| not a Google format at all — a PDF, a `.docx`, an image | `files export` refuses it outright. `gws drive files get -o paper.pdf --params '{"fileId": "FILE_ID", "alt": "media"}'` downloads the bytes. |
+| a Google Slides deck | `text/plain` |
+| a Google Sheet | `text/csv` (first tab only; use `gwscli sheets get_spreadsheet` or `get_values` for other tabs) |
+| a PDF or other uploaded file | omit `--exportMimeType`: `gwscli drive download_file_content --fileId FILE_ID -o paper.pdf` |
 
-Download a PDF when the answer is inside it. The cache reads the text out of
-one as it lands and writes it beside the bytes as `paper.pdf.md`, so
-`read_cache` and `search_cache` reach it like any other document — and
-`read_cache('paper.pdf')` reaches it too, so either name works. A scan has no
-text in it to read; that copy says so rather than coming back empty, and the
-thing to do then is ask them for the figure itself.
-
-Any other binary — an `.xlsx`, a `.docx`, an image — is still bytes nobody can
-read back: listed as a bare filename, no title, no summary, and `read_cache`
-returns an error for it. Download one of those only when they asked for the
-file itself rather than for something in it.
-
-A PDF attached to an email is two calls, and no Gmail skill covers them. First
-the attachment's id, off the message:
-`gws gmail users messages get --params '{"userId": "me", "id": "MESSAGE_ID", "format": "full", "fields": "payload/parts(filename,mimeType,body/attachmentId)"}'`
-then the file itself, named after the `filename` that came back:
-`gws gmail users messages attachments get -o invoice.pdf --params '{"userId": "me", "messageId": "MESSAGE_ID", "id": "ATTACHMENT_ID"}'`
-
-Always pass `-o` on the second one. The API answers with the document inside a
-JSON field rather than as a file, and `-o` is what tells the cache where to put
-it; without one there is nothing to read afterwards.
-
-For a service this section does not cover — Calendar, Keep — and for the
-Gmail, Drive and Docs methods it leaves out, such as labels, drafts,
-permissions, revisions, comments and document batch updates, load that skill.
-Do not load `gws-shared`, `gws-drive`, `gws-docs` or `gws-gmail` to re-read
-what is written above.
+When you download a PDF with `-o`, the cache extracts its text beside the bytes
+as `paper.pdf.md`, so `read_cache` and `search_cache` reach it like any other
+document — and `read_cache('paper.pdf')` reaches it too. A scan has no text
+layer; that copy says so rather than coming back empty, and the thing to do
+then is ask them for the figure itself.
 
 """
 
@@ -559,7 +507,7 @@ Ways to get this wrong, each worse than answering flatly:
   an older baseline document. Never assert the non-existence of an option or current state from an older document if newer transactional messages exist in the timeline.
 - **Dynamic fan-out over serial search.** For queries concerning current status, options, bookings, reservations,
   itineraries, or orders where information may span multiple services: on Turn 1, issue lightweight discovery calls
-  (e.g. `gmail +triage` and `drive files list`) concurrently in parallel. Use the combined metadata timeline to target
+  (e.g. `gwscli gmail search_threads` and `gwscli drive search_files`) concurrently in parallel. Use the combined metadata timeline to target
   the latest transaction in Turn 2. For focused single-source asks (calendar, single list), use single-tool ReAct.
 
 Answer about their day, their mail, their files — not the structure underneath. Nobody has six calendars, they have
