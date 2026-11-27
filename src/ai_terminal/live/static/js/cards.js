@@ -715,6 +715,132 @@ const MODE_ICONS = {
   TRANSIT: "directions_transit",
 };
 
+const TRANSIT_LEG_ICONS = {
+  WALK: "directions_walk",
+  SUBWAY: "subway",
+  METRO: "subway",
+  TRAM: "tram",
+  BUS: "directions_bus",
+  FERRY: "directions_boat",
+  RAIL: "train",
+  REGIONAL_RAIL: "train",
+  REGIONAL_FAST_RAIL: "train",
+  LONG_DISTANCE: "train",
+  HIGHSPEED_RAIL: "train",
+  NIGHT_RAIL: "train",
+  SUBURBAN: "train",
+};
+
+function decodePolyline(encoded, precision = 7) {
+  // Precision-7 longitudes (e.g. 139.77 * 1e7 * 2 ≈ 2.8e9) overflow 32-bit
+  // signed JS bitwise ops; use BigInt so shifts never wrap.
+  const factor = Math.pow(10, precision);
+  const coords = [];
+  let index = 0;
+  let lat = 0n;
+  let lng = 0n;
+  while (index < encoded.length) {
+    let result = 0n;
+    let shift = 0n;
+    let b;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= BigInt(b & 0x1f) << shift;
+      shift += 5n;
+    } while (b >= 0x20 && index < encoded.length);
+    lat += result & 1n ? ~(result >> 1n) : result >> 1n;
+
+    result = 0n;
+    shift = 0n;
+    do {
+      b = encoded.charCodeAt(index++) - 63;
+      result |= BigInt(b & 0x1f) << shift;
+      shift += 5n;
+    } while (b >= 0x20 && index < encoded.length);
+    lng += result & 1n ? ~(result >> 1n) : result >> 1n;
+
+    coords.push({ lat: Number(lat) / factor, lng: Number(lng) / factor });
+  }
+  return coords;
+}
+
+function fmtTransitTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function fmtTransitDuration(seconds) {
+  const mins = Math.max(1, Math.round((seconds || 0) / 60));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h && m) return t("transit_hr_min").replace("{h}", String(h)).replace("{m}", String(m));
+  if (h) return t("transit_hr").replace("{h}", String(h));
+  return t("transit_min").replace("{m}", String(mins));
+}
+
+function transitItinerary(transit) {
+  if (!transit || !Array.isArray(transit.legs) || !transit.legs.length) return "";
+  const dur = fmtTransitDuration(transit.duration_s);
+  const start = fmtTransitTime(transit.start_time);
+  const end = fmtTransitTime(transit.end_time);
+  const transfers = Number(transit.transfers || 0);
+  const xferLabel =
+    transfers === 0
+      ? t("transit_direct")
+      : (transfers === 1 ? t("transit_transfers") : t("transit_transfers_plural")).replace(
+          "{n}",
+          String(transfers),
+        );
+
+  const rows = transit.legs
+    .map((leg) => {
+      const m = (leg.mode || "WALK").toUpperCase();
+      const icon = TRANSIT_LEG_ICONS[m] || "train";
+      const t0 = fmtTransitTime(leg.start_time);
+      const t1 = fmtTransitTime(leg.end_time);
+      const times = t0 && t1 ? `${t0}–${t1}` : "";
+      if (m === "WALK") {
+        const wDur = fmtTransitDuration(leg.duration_s);
+        return `
+          <div class="transit-leg transit-walk">
+            <span class="material-symbols-outlined">${icon}</span>
+            <span class="transit-walk-label">${escapeHtml(t("transit_walk"))} ${escapeHtml(wDur)}</span>
+            ${times ? `<span class="transit-times">${escapeHtml(times)}</span>` : ""}
+          </div>`;
+      }
+      const badge = leg.line || leg.line_long || m;
+      const bg = leg.color || "#1a73e8";
+      const fg = leg.text_color || "#ffffff";
+      const routeSub = leg.line_long && leg.line_long !== badge ? ` ${leg.line_long}` : "";
+      const stops =
+        leg.from_name && leg.to_name ? `${leg.from_name} → ${leg.to_name}` : leg.from_name || leg.to_name || "";
+      return `
+        <div class="transit-leg">
+          <span class="material-symbols-outlined">${icon}</span>
+          <span class="transit-line-badge" style="background:${escapeHtml(bg)};color:${escapeHtml(fg)}">${escapeHtml(badge)}</span>
+          <span class="transit-leg-detail">
+            <span class="transit-stops">${escapeHtml(stops)}</span>
+            ${routeSub ? `<span class="transit-line-long">${escapeHtml(routeSub.trim())}</span>` : ""}
+          </span>
+          ${times ? `<span class="transit-times">${escapeHtml(times)}</span>` : ""}
+        </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="transit-plan">
+      <div class="transit-meta">
+        <span class="transit-duration">${escapeHtml(dur)}</span>
+        ${start && end ? `<span class="transit-span">${escapeHtml(start)} → ${escapeHtml(end)}</span>` : ""}
+        <span class="transit-xfer">${escapeHtml(xferLabel)}</span>
+        <span class="transit-credit">Transitous</span>
+      </div>
+      <div class="transit-legs">${rows}</div>
+    </div>`;
+}
+
 export function routeCard(data, root) {
   const origin = data.origin || "";
   const destination = data.destination || "";
@@ -723,6 +849,7 @@ export function routeCard(data, root) {
   const title = data.query ? t("on_the_way").replace("{q}", data.query) : destination;
   const originCoords = data.origin_coords;
   const destCoords = data.destination_coords;
+  const transit = data.transit || null;
 
   const card = el(`
     <div class="card">
@@ -738,12 +865,15 @@ export function routeCard(data, root) {
         <span class="material-symbols-outlined">arrow_forward</span>
         <span class="leg">${escapeHtml(destination)}</span>
       </div>
-      <div class="card-body"><div class="md">${formatMarkdown(data.summary || "")}</div></div>
+      ${transitItinerary(transit)}
+      ${transit ? "" : `<div class="card-body"><div class="md">${formatMarkdown(data.summary || "")}</div></div>`}
       ${linkChips(places, "location_on")}
     </div>`);
 
   if (window.google?.maps) {
-    whenVisible(card, root, () => drawRoute(card, origin, destination, mode, places, originCoords, destCoords));
+    whenVisible(card, root, () =>
+      drawRoute(card, origin, destination, mode, places, originCoords, destCoords, transit),
+    );
   } else {
     card.querySelector(".map").remove();
   }
@@ -758,9 +888,112 @@ const JS_TRAVEL_MODES = {
   TRANSIT: "TRANSIT",
 };
 
-async function drawRoute(card, origin, destination, mode, places, originCoords, destCoords) {
+function drawTransitRoute(map, transit, places) {
+  const bounds = new google.maps.LatLngBounds();
+  let drawn = 0;
+
+  for (const leg of transit.legs || []) {
+    let path = leg.polyline ? decodePolyline(leg.polyline, leg.precision || 7) : [];
+    if (
+      path.length < 2 &&
+      Number.isFinite(leg.from_lat) &&
+      Number.isFinite(leg.from_lng) &&
+      Number.isFinite(leg.to_lat) &&
+      Number.isFinite(leg.to_lng)
+    ) {
+      path = [
+        { lat: leg.from_lat, lng: leg.from_lng },
+        { lat: leg.to_lat, lng: leg.to_lng },
+      ];
+    }
+    if (path.length < 2) continue;
+
+    for (const pt of path) bounds.extend(pt);
+    const isWalk = (leg.mode || "WALK").toUpperCase() === "WALK";
+    if (isWalk) {
+      new google.maps.Polyline({
+        map,
+        path,
+        strokeOpacity: 0,
+        icons: [
+          {
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              fillOpacity: 0.85,
+              fillColor: "#6e7781",
+              strokeOpacity: 0,
+              scale: 3,
+            },
+            offset: "0",
+            repeat: "12px",
+          },
+        ],
+      });
+    } else {
+      new google.maps.Polyline({
+        map,
+        path,
+        strokeColor: leg.color || "#1a73e8",
+        strokeOpacity: 0.92,
+        strokeWeight: 5,
+      });
+    }
+    drawn++;
+
+    // Mark boarding and alighting stations for transit legs.
+    if (!isWalk) {
+      for (const [lat, lng, title] of [
+        [leg.from_lat, leg.from_lng, leg.from_name],
+        [leg.to_lat, leg.to_lng, leg.to_name],
+      ]) {
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+        new google.maps.Marker({
+          map,
+          position: { lat, lng },
+          title: title || "",
+          icon: {
+            path: google.maps.SymbolPath.CIRCLE,
+            scale: 5,
+            fillColor: "#ffffff",
+            fillOpacity: 1,
+            strokeColor: leg.color || "#1a73e8",
+            strokeWeight: 2.5,
+          },
+        });
+      }
+    }
+  }
+
+  const legs = transit.legs || [];
+  const first = legs[0];
+  const last = legs[legs.length - 1];
+  if (first && Number.isFinite(first.from_lat) && Number.isFinite(first.from_lng)) {
+    const pos = { lat: first.from_lat, lng: first.from_lng };
+    bounds.extend(pos);
+    new google.maps.Marker({ map, position: pos, label: "A", title: first.from_name || "" });
+  }
+  if (last && Number.isFinite(last.to_lat) && Number.isFinite(last.to_lng)) {
+    const pos = { lat: last.to_lat, lng: last.to_lng };
+    bounds.extend(pos);
+    new google.maps.Marker({ map, position: pos, label: "B", title: last.to_name || "" });
+  }
+
+  if (drawn > 0 && !bounds.isEmpty()) {
+    map.fitBounds(bounds, 36);
+    markPlaces(map, places, bounds);
+    return true;
+  }
+  return false;
+}
+
+async function drawRoute(card, origin, destination, mode, places, originCoords, destCoords, transit) {
   const div = card.querySelector(".map");
   const map = newMap(div);
+
+  if (mode === "TRANSIT" && transit?.legs?.length) {
+    if (drawTransitRoute(map, transit, places)) return;
+  }
+
   const service = new google.maps.DirectionsService();
 
   const reqOrigin =
@@ -779,13 +1012,13 @@ async function drawRoute(card, origin, destination, mode, places, originCoords, 
       );
     });
 
-  // Transit and cycling have far patchier coverage than driving, and a
-  // ZERO_RESULTS on the mode the model picked would otherwise leave a blank
-  // map of central Tokyo. A driving line still answers "which way is it".
+  // Never fall back to DRIVING on a TRANSIT card: a car route on a train card
+  // is actively misleading. Cycling/walking still fall back to driving when
+  // coverage is missing.
   const requested = google.maps.TravelMode[JS_TRAVEL_MODES[mode] || "DRIVING"];
   const result =
     (await tryMode(requested)) ||
-    (requested !== google.maps.TravelMode.DRIVING
+    (mode !== "TRANSIT" && requested !== google.maps.TravelMode.DRIVING
       ? await tryMode(google.maps.TravelMode.DRIVING)
       : null);
 

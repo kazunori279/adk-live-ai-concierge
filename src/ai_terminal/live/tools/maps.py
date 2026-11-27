@@ -21,6 +21,7 @@ from google.adk.tools import FunctionTool
 from google.adk.tools.tool_context import ToolContext
 from google.genai.types import GenerateContentConfig, GoogleMaps, Tool
 
+from . import _transitous
 from ._client import evict_if_closed, grounding_client, grounding_model
 from ._lang import SCREEN_STYLE, answer_in, normalize, of_turn
 
@@ -254,6 +255,29 @@ def _maps_route_sync(
     origin: str, destination: str, travel_mode: str, lang: str,
     origin_coords: dict | None = None, destination_coords: dict | None = None,
 ) -> dict:
+    mode = travel_mode.upper()
+    if mode == "TRANSIT":
+        planned = _transitous.plan_route(
+            origin,
+            destination,
+            lang,
+            origin_coords=origin_coords,
+            destination_coords=destination_coords,
+        )
+        if planned:
+            result = {
+                "origin": origin,
+                "destination": destination,
+                "travel_mode": mode,
+                "lang": normalize(lang),
+                "summary": planned["summary"],
+                "places": [],
+                "transit": planned["transit"],
+                "origin_coords": planned["origin_coords"],
+                "destination_coords": planned["destination_coords"],
+            }
+            return result
+
     prompt = (
         f"Give me {travel_mode.lower()} directions from {origin} to "
         f"{destination}. Include the total travel time and distance."
@@ -261,7 +285,7 @@ def _maps_route_sync(
     result = {
         "origin": origin,
         "destination": destination,
-        "travel_mode": travel_mode.upper(),
+        "travel_mode": mode,
         "lang": normalize(lang),
         **_ground_on_maps(prompt, MAX_PLACES, lang),
     }
