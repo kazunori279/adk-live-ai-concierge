@@ -75,7 +75,7 @@ from . import conn, memory, recap, screen, screensaver  # noqa: E402
 # a reader of `_log_tool_traffic` will look for them.
 from ._log import _PLAIN_ARGS, _sized  # noqa: E402,F401
 from .agent import build_agent  # noqa: E402
-from .tools import _client, _gws_cli, _plan_run, _sdm, browse, close_home_toolset, gws, gws_cache, plan  # noqa: E402
+from .tools import _client, _gws_cli, _gws_elicitation, _plan_run, _sdm, browse, close_home_toolset, gws, gws_cache, plan  # noqa: E402
 from .tools._lang import normalize  # noqa: E402
 
 logging.basicConfig(
@@ -2458,6 +2458,11 @@ async def websocket_endpoint(websocket: WebSocket, user_id: str) -> None:
                     await disarm()
                 elif kind == "sleep":
                     await went_dark()
+                elif kind == "gws_approval_response":
+                    _gws_elicitation.submit(
+                        str(payload.get("id", "")),
+                        str(payload.get("choice", "")),
+                    )
                 elif live_request_queue is None:
                     # Said out loud, because the alternative is a question
                     # typed into a terminal that answers nothing and logs

@@ -1015,11 +1015,100 @@ function connect() {
       if (data.type === "card_section") return handleCardSection(data);
       if (data.type === "camera") return handleCamera(data);
       if (data.type === "home") return handleHome(data);
+      if (data.type === "gws_approval") return handleGwsApproval(data);
+      if (data.type === "gws_approval_done") return dismissGwsApproval(data.id);
       handleEvent(data);
     } catch (err) {
       console.error("dropped a frame", err);
     }
   };
+}
+
+let activeGwsApprovalEl = null;
+
+function dismissGwsApproval(id) {
+  if (!activeGwsApprovalEl) return;
+  if (!id || activeGwsApprovalEl.dataset.approvalId === id) {
+    activeGwsApprovalEl.remove();
+    activeGwsApprovalEl = null;
+  }
+}
+
+function handleGwsApproval(data) {
+  dismissGwsApproval();
+  const overlay = document.createElement("div");
+  overlay.dataset.approvalId = data.id || "";
+  activeGwsApprovalEl = overlay;
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.style.cssText = [
+    "position:fixed", "inset:0", "z-index:9999",
+    "display:flex", "align-items:center", "justify-content:center",
+    "background:rgba(0,0,0,0.68)", "padding:20px",
+  ].join(";");
+
+  const box = document.createElement("div");
+  box.style.cssText = [
+    "max-width:480px", "width:100%", "border-radius:14px",
+    "background:#1b1f2a", "color:#f3f5f9", "padding:20px 22px",
+    "box-shadow:0 16px 48px rgba(0,0,0,0.5)",
+    "border:1px solid rgba(255,255,255,0.12)",
+    "font-family:inherit",
+  ].join(";");
+
+  const title = document.createElement("div");
+  title.style.cssText = "font-size:1.05rem;font-weight:600;margin-bottom:10px;";
+  title.textContent = data.title || "Google Workspace approval required";
+  box.appendChild(title);
+
+  if (data.message) {
+    const body = document.createElement("div");
+    body.style.cssText = "font-size:0.92rem;line-height:1.5;opacity:0.9;margin-bottom:14px;white-space:pre-wrap;word-break:break-word;";
+    body.textContent = data.message.replace(/\*\*/g, "");
+    box.appendChild(body);
+  }
+
+  const meta = document.createElement("div");
+  meta.style.cssText = "font-size:0.78rem;opacity:0.6;margin-bottom:16px;";
+  meta.textContent = `gwscli: ${data.service || ""} ${data.tool || ""}`.trim();
+  box.appendChild(meta);
+
+  const actions = document.createElement("div");
+  actions.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;";
+  const options = Array.isArray(data.options) && data.options.length
+    ? data.options
+    : [{ value: "ALLOW_ONCE", label: "Allow once" }, { value: "DENY_ONCE", label: "Don't allow" }];
+
+  for (const opt of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = opt.label || opt.value;
+    const bg = opt.value === "ALLOW_TOOL_ALWAYS" ? "#1e7e4c"
+      : opt.value === "DENY_ONCE" ? "#a63232"
+      : "#2d5ea8";
+    btn.style.cssText = [
+      "flex:1 1 auto", "min-height:42px", "padding:10px 14px",
+      "border:none", "border-radius:10px", "cursor:pointer",
+      `background:${bg}`, "color:#fff", "font-size:0.9rem", "font-weight:600",
+    ].join(";");
+    btn.addEventListener("click", () => {
+      for (const child of actions.querySelectorAll("button")) {
+        child.disabled = true;
+      }
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          type: "gws_approval_response",
+          id: data.id,
+          choice: opt.value,
+        }));
+      }
+      dismissGwsApproval(data.id);
+    });
+    actions.appendChild(btn);
+  }
+  box.appendChild(actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
 }
 
 /**

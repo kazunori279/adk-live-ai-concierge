@@ -150,6 +150,10 @@ UNDRIVEN = {
         "`_gws_cli.py:79` raises `str(TimeoutExpired)`, which spells the whole "
         "command out and so goes round that line's `argv[:3]`. "
         "`tools/agenda_check.py` drives the module."),
+    "ai_terminal.live.tools._gws_elicitation": (
+        "two WARNING lines naming only the Workspace service, tool name and "
+        "exception type/message on MCP elicitation failure; never logs tokens "
+        "or user arguments. `tools/elicitation_check.py` drives the module."),
     "ai_terminal.live.tools._sources": (
         "two DEBUG lines on unread headers. `tools/sources_check.py`."),
     "ai_terminal.live.tools.place": (
@@ -206,6 +210,7 @@ SITES = {
     "ai_terminal.live.screensaver": 16,
     "ai_terminal.live.tools._agenda": 3,
     "ai_terminal.live.tools._gws_cli": 1,
+    "ai_terminal.live.tools._gws_elicitation": 2,
     "ai_terminal.live.tools._gws_run": 2,
     "ai_terminal.live.tools._plan_run": 4,
     "ai_terminal.live.tools._progress": 1,

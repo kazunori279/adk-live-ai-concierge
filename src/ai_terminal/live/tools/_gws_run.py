@@ -15,7 +15,7 @@ import logging
 import shlex
 import subprocess
 
-from . import _gws_cli, _progress, _sources, _timing, gws_cache
+from . import _gws_cli, _gws_elicitation, _progress, _sources, _timing, gws_cache
 
 logger = logging.getLogger(__name__)
 
@@ -618,6 +618,7 @@ def _run_sync(argv: list[str], command: str) -> tuple[dict, list[tuple]]:
             with _timing.step("cli", cmd=cli_label(argv)):
                 proc = subprocess.run(
                     [_gws_cli.binary(), *argv], cwd=gws_cache.cache_dir(),
+                    stdin=getattr(subprocess, "DEVNULL", None),
                     capture_output=True, text=True, timeout=_gws_cli.TIMEOUT,
                     check=False,
                 )
@@ -716,6 +717,17 @@ async def gws(command: str) -> dict:
     # silence the command is about to cause.
     _announce(argv)
     result, later = await asyncio.to_thread(_run_sync, argv, command)
+    if _gws_elicitation.needs_approval(result.get("stdout", ""), result.get("stderr", "")):
+        approved = await _gws_elicitation.resolve_via_screen(argv, command)
+        if approved is not None:
+            _sources.record(argv, approved["stdout"] if not approved["exit_code"] else "",
+                            ok=not approved["exit_code"])
+            result = {
+                "command": command,
+                "exit_code": approved["exit_code"],
+                "stdout": approved["stdout"][:MAX_OUTPUT],
+                "stderr": approved["stderr"][:MAX_OUTPUT],
+            }
     # Started here and not inside `_run_sync`, which runs on a worker thread
     # with no loop of its own to create a task on. Before the return rather
     # than after it, obviously, but it costs nothing: `create_task` schedules
